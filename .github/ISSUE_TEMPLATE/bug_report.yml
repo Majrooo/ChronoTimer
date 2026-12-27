@@ -1,0 +1,43 @@
+name: Bug report
+description: Something does not behave as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report! A minimal sketch (or even better a failing unit test) makes a fix
+        much faster - most ChronoTimer bugs fit in 10 lines.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What did you do, and what went wrong?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect instead
+    validations:
+      required: true
+  - type: textarea
+    id: sketch
+    attributes:
+      label: Minimal sketch or test that shows the problem
+      render: cpp
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: ChronoTimer version (or commit)
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: board
+    attributes:
+      label: Board and core
+      placeholder: "Arduino Uno R4 Minima, arduino core renesas 1.3.0 / PlatformIO renesas-ra 1.2.0"
+    validations:
+      required: true

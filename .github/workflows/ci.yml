@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: Native unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Install PlatformIO
+        run: python -m pip install --upgrade platformio
+      - name: Run native tests
+        run: pio test -e native
+
+  examples:
+    name: Compile examples (${{ matrix.board }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - board: uno
+            platform: atmelavr
+          - board: esp32dev
+            platform: espressif32
+          - board: nodemcuv2
+            platform: espressif8266
+          - board: pico
+            platform: raspberrypi
+          - board: uno_r4_minima
+            platform: renesas-ra
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Install PlatformIO
+        run: python -m pip install --upgrade platformio
+      - name: Install the board platform
+        # `pio ci --board=<id>` validates the board ID against the installed platforms and
+        # the registry board index, so installing the platform first makes the resolution
+        # deterministic. The raspberrypi platform uses the `pico` ID for the RP2040 board
+        # (the older `rpipico` / `rpipico2` IDs are not in the registry index any more).
+        run: pio pkg install -g -p ${{ matrix.platform }}
+      - name: Compile all examples for ${{ matrix.board }}
+        run: |
+          for example in examples/*; do
+            pio ci --lib="." --board=${{ matrix.board }} "$example"
+          done
+
+  lint:
+    name: arduino-lint (Library Manager submission checks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/arduino-lint-action@v3
+        with:
+          compliance: strict
+          library-manager: submit

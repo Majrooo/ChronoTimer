@@ -1,0 +1,47 @@
+#######################################
+# Syntax Coloring Map For ChronoTimer
+#######################################
+
+#######################################
+# Datatypes (KEYWORD1)
+#######################################
+
+ChronoTimer	KEYWORD1
+ChronoDebounce	KEYWORD1
+ChronoStopwatch	KEYWORD1
+
+#######################################
+# Methods and Functions (KEYWORD2)
+#######################################
+
+once	KEYWORD2
+repeat	KEYWORD2
+begin	KEYWORD2
+start	KEYWORD2
+restart	KEYWORD2
+stop	KEYWORD2
+pause	KEYWORD2
+resume	KEYWORD2
+due	KEYWORD2
+trigger	KEYWORD2
+expired	KEYWORD2
+elapsed	KEYWORD2
+remaining	KEYWORD2
+repeatsLeft	KEYWORD2
+period	KEYWORD2
+setPeriod	KEYWORD2
+isRunning	KEYWORD2
+isPaused	KEYWORD2
+isOneShot	KEYWORD2
+isStopped	KEYWORD2
+accept	KEYWORD2
+ready	KEYWORD2
+reset	KEYWORD2
+setLock	KEYWORD2
+lock	KEYWORD2
+
+#######################################
+# Constants (LITERAL1)
+#######################################
+
+CHRONO_TIMER_USER_CLOCK	LITERAL1
