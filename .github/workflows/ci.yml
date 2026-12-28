@@ -17,6 +17,9 @@ jobs:
         run: python -m pip install --upgrade platformio
       - name: Run native tests
         run: pio test -e native
+      - name: Check the version metadata
+        # library.properties == library.json (and == the tag name on a tag build)
+        run: python scripts/release.py --check
 
   examples:
     name: Compile examples (${{ matrix.board }})

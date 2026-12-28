@@ -48,8 +48,9 @@ submission checks.
    `README.sk.md` (the Slovak version must stay in sync), `keywords.txt` and `CHANGELOG.md`.
 5. **`CHANGELOG.md`** — add an entry under `[Unreleased]` (Keep a Changelog style, imperative
    mood, one bullet per user-visible change).
-6. **Versioning** — semantic versioning. The version lives in `library.properties`,
-   `library.json` and the git tag; bump all three together.
+6. **Versioning** — semantic versioning; releases are made by the maintainers, see
+   [RELEASE.md](RELEASE.md). The version lives in `library.properties`, `library.json` and the
+   git tag — `scripts/release.py` bumps them together.
 7. **Line endings** — LF (`.gitattributes` takes care of it); 2-space indent, `///` doc comments
    on every public member.
 
