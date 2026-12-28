@@ -6,6 +6,8 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-28
+
 ### Fixed
 
 - The `ChronoTimer(periodMs, repeats)` constructor left `flags_` uninitialised before `begin()`
@@ -97,7 +99,8 @@ and the project uses [semantic versioning](https://semver.org/).
 - Metadata for both registries: `library.properties` (Arduino Library Manager) and
   `library.json` (PlatformIO Registry).
 
-[Unreleased]: https://github.com/Majrooo/ChronoTimer/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Majrooo/ChronoTimer/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/Majrooo/ChronoTimer/releases/tag/v1.1.1
 [1.1.0]: https://github.com/Majrooo/ChronoTimer/releases/tag/v1.1.0
 [1.0.1]: https://github.com/Majrooo/ChronoTimer/releases/tag/v1.0.1
 [1.0.0]: https://github.com/Majrooo/ChronoTimer/releases/tag/v1.0.0
