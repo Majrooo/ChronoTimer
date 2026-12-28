@@ -6,6 +6,32 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Fixed-rate (drift-free) mode: `ChronoTimer::setFixedRate(true)` / `isFixedRate()`. The timer
+  stays on its original period grid (`start_ += period * (elapsed / period)`) instead of
+  re-arming from the moment `due()` fired: with a 7 ms poll a 1 s timer fires exactly 3600 times
+  per hour (the default mode drifts to ~3596). The phase is kept and missed periods are still not
+  caught up in a burst; it is a mode (survives `begin()`/`start()`/`stop()`), ignored for a 0 ms
+  period, and a `trigger()` firing re-anchors the grid.
+
+### Fixed
+
+- `repeats` (constructor, `begin()`, `repeat()`) is now `uint32_t` and clamped to 255: values
+  above 255 used to wrap silently (`ChronoTimer(10, 300)` fired 44 times, `256` meant "forever").
+- `trigger()` is a flag (`kTriggered`) instead of a shifted start time, so `setPeriod()` (and
+  `pause()`/`resume()`) can no longer swallow an armed trigger. While armed, `elapsed()` reports
+  the period (`expired()` is true, `remaining()` is 0); `stop()`, `begin()` and `start()` clear it.
+
+### Changed
+
+- `examples/Debounce`: falling-edge detection, so a held button gives one event per press; the
+  README now says plainly that `ChronoDebounce` is a rate limiter (use e.g. Bounce2 for contact
+  bounce).
+- Documentation: `start()`/`restart()` is not a resume and differs from `ChronoStopwatch::start()`;
+  `repeat(ms, 0)` means forever; repeat counts are clamped; the portability note no longer claims
+  RP2350 in CI.
+
 ## [1.0.1] - 2026-12-28
 
 ### Added

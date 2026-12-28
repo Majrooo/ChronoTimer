@@ -35,8 +35,8 @@ void loop() {
 * **Bez závislostí, bez alokácií, bez callbackov** — jedna hlavička, `inline` funkcie, ~16 bajtov
   RAM na časovač, 0 bajtov ak knižnicu nepoužívate. Prerušenia sa nikdy nezakazujú.
 * **Kompletné** — periodický, jednorazový aj N-násobný režim, `pause()`/`resume()`, `trigger()`
-  (odpáľ hneď), `setPeriod()` za behu, `elapsed()`/`remaining()`, plus `ChronoDebounce`
-  (anti-repeat) a `ChronoStopwatch`.
+  (odpáľ hneď), režim s pevnou frekvenciou, `setPeriod()` za behu, `elapsed()`/`remaining()`, plus
+  `ChronoDebounce` (rate-limiter) a `ChronoStopwatch`.
 * **Testovateľné** — definuj `CHRONO_TIMER_USER_CLOCK` a poskytni `uint32_t chronoTimerMillis()`
   a celá testovacia sada beží na hostiteľskom počítači s falošnými hodinami.
 
@@ -48,7 +48,7 @@ void loop() {
 | jednu oneskorenú udalosť | `ChronoTimer::once(ms)` | odpáli raz, potom sa zastaví |
 | pevný počet udalostí | `ChronoTimer::repeat(ms, n)` | odpáli `n` krát, potom sa zastaví |
 | periodickú úlohu spustiť hneď teraz | `ChronoTimer::trigger()` | najbližšie `due()` je `true`, perióda sa nemení |
-| najviac jeden stisk za N ms (tlačidlá, IR) | `ChronoDebounce` | je to rate-limiter — kombinuj s detekciou hrany |
+| najviac jeden stisk za N ms (tlačidlá, IR) | `ChronoDebounce` | je to rate-limiter — kombinuj s detekciou hrany; na zákmit kontaktov použi Bounce2 |
 | ako dlho niečo trvalo | `ChronoStopwatch` | start / stop / restart, sčíta aj cez zastavenia |
 
 ## Inštalácia
@@ -131,7 +131,26 @@ void loop() {
 
 `trigger()` nemení periódu — len spraví, že najbližšie `due()` vráti `true`. Zastavený časovač
 `trigger()` spustí; pauznutý ostane pauznutý a je due hneď po `resume()`. V konečnej sérii sa
-trigger počíta ako jedno z N odpálení.
+trigger počíta ako jedno z N odpálení. Armed stav je príznak, takže `setPeriod()` ho nezruší.
+
+### Režim s pevnou frekvenciou (bez driftu)
+
+```cpp
+ChronoTimer clock(1000);
+clock.setFixedRate(true);      // ostane na pôvodnej mriežke
+
+// poll každých 7 ms: 3600 odpálení za hodinu (default režim: ~3596)
+if (clock.due()) {
+  advanceTheSecondHand();
+}
+```
+
+Default režim sa re-armuje od okamihu, keď `due()` odpálilo, takže oneskorený poll fázu posunie
+o pár ms (dokumentované „bez dobiehania"). S `setFixedRate(true)` štart ostáva na pôvodnej
+mriežke: `start_ += period * (elapsed / period)` — priemerná frekvencia je presná, fáza sa drží a
+zmeškané periódy sa stále nedobiehajú dávkou. Je to režim, nie stav (`begin()` / `start()` /
+`stop()` ho držia), ignoruje sa pri perióde 0 ms a triggerované odpálenie mriežku pre-ukotví na
+ten okamih.
 
 ### Pauza / pokračovanie a progres
 
@@ -143,15 +162,23 @@ t.resume();                   // pokračuje so zvyšným časom
 uint32_t done = t.elapsed();
 ```
 
-### Debounce
+### Debounce (rate-limiter)
 
 ```cpp
 ChronoDebounce debounce(50);   // najviac jedna udalosť za 50 ms
+static bool wasDown = false;   // detekcia hrany: jedna udalosť na stisk
 
-if (digitalRead(BUTTON_PIN) == LOW && debounce.accept()) {
+bool down = (digitalRead(BUTTON_PIN) == LOW);
+if (down && !wasDown && debounce.accept()) {
   handlePress();
 }
+wasDown = down;
 ```
+
+`ChronoDebounce` je **rate-limiter**, nie signálny debouncer: držané tlačidlo vracia `true` každú
+periódu locku a zákmit kontaktov môže prejsť. Na skutočné odstránenie zákmitov tlačidiel použi
+dedikovanú knižnicu ([Bounce2](https://github.com/thomasfredericks/Bounce2) a podobné) a
+`ChronoDebounce` nechaj na IR ovládače, senzory a lacné obmedzenie opakovania.
 
 ### Stopky
 
@@ -169,17 +196,18 @@ sw.stop();                     // zmrazí; start() pokračuje, reset() vynuluje
 | Člen | Popis |
 |---|---|
 | `ChronoTimer()` | Zastavený časovač, perióda 0 ms. |
-| `ChronoTimer(periodMs, repeats = 0)` | Nastaví a spustí časovač teraz. `repeats`: 0 = navždy, 1 = jednorazovo, N = N krát (max 255). |
+| `ChronoTimer(periodMs, repeats = 0)` | Nastaví a spustí časovač teraz. `repeats`: 0 = navždy, 1 = jednorazovo, N = N krát (**hodnoty nad 255 sa orezú na 255**). |
 | `static ChronoTimer::once(periodMs)` | Bežiaci jednorazový časovač (`repeats` = 1). |
-| `static ChronoTimer::repeat(periodMs, n)` | Bežiaci N-násobný časovač. |
-| `begin(periodMs, repeats = 0)` | Premenuje a spustí teraz (resetuje sériu). |
-| `start()` / `restart()` | Spustí celú sériu odznova od teraz (perióda aj počet ostávajú). Oba názvy sú to isté volanie: `start()` patrí k `stop()`, `restart()` sa číta lepšie po `due()`. |
-| `stop()` | Zastaví; `elapsed()` bude 0, perióda a počet opakovaní ostávajú. |
+| `static ChronoTimer::repeat(periodMs, n)` | Bežiaci N-násobný časovač. `n = 0` znamená navždy (ako konštruktor); hodnoty nad 255 sa orezú. |
+| `begin(periodMs, repeats = 0)` | Premenuje a spustí teraz (resetuje sériu; režim s pevnou frekvenciou ostáva). |
+| `start()` / `restart()` | Spustí celú sériu odznova od teraz (perióda aj počet ostávajú). Oba názvy sú to isté volanie: `start()` patrí k `stop()`, `restart()` sa číta lepšie po `due()`. **Nie je to resume** — pauznutý časovač ostane pauznutý, kým nezavoláš `resume()`, a `ChronoStopwatch::start()` je opak (pokračuje od hodnoty, ktorú `stop()` zmrazil). |
+| `stop()` | Zastaví; `elapsed()` bude 0, perióda, počet opakovaní aj režim s pevnou frekvenciou ostávajú. |
 | `pause()` / `resume()` | Zmrazí progres / pokračuje so zvyšným časom. Počet opakovaní sa nemení. |
 | `due()` | `true` raz za periódu a re-armuje sa; jednorazový sa po odpálení zastaví, N-násobný po poslednom odpálení. `false` keď je zastavený alebo pauznutý. |
-| `trigger()` | Spraví, že najbližšie `due()` vráti `true` hneď; perióda sa nemení. Zastavený časovač spustí, pauznutý nechá pauznutý, v konečnej sérii sa počíta ako jedno odpálenie. |
-| `expired()` | Nekonzumujúci test: `true`, keď perióda uplynula. |
-| `elapsed()` / `remaining()` | Progres v ms / zostávajúci čas v ms (zmrazené počas pauzy). |
+| `trigger()` | Spraví, že najbližšie `due()` vráti `true` hneď; perióda sa nemení. Zastavený časovač spustí, pauznutý nechá pauznutý, v konečnej sérii sa počíta ako jedno odpálenie. Armed stav prežije `setPeriod()` aj `pause()`/`resume()`. |
+| `expired()` | Nekonzumujúci test: `true`, keď perióda uplynula (alebo je časovač armed cez `trigger()`). |
+| `setFixedRate(on = true)` / `isFixedRate()` | Režim bez driftu: ostane na pôvodnej mriežke namiesto re-armu od okamihu odpálenia (viď Poznámky). Default vypnutý. |
+| `elapsed()` / `remaining()` | Progres v ms / zostávajúci čas v ms (zmrazené počas pauzy). V armed stave cez `trigger()` hlási periódu ako uplynutú. |
 | `period()` / `setPeriod(ms)` | Prečíta / zmení periódu; fáza sa zachová. |
 | `repeatsLeft()` | Odpálenia, ktoré ešte prídu (0 = navždy, alebo už nič po poslednom). |
 | `isRunning()` / `isPaused()` / `isOneShot()` / `isStopped()` | Dotazy na stav. Pauznutý časovač **nie je** running; `isStopped()` je true len keď nie je ani running ani pauznutý. `isOneShot()` znamená `repeats == 1`. |
@@ -214,12 +242,26 @@ sw.stop();                     // zmrazí; start() pokračuje, reset() vynuluje
 * **Zastavený = zahodený progres** — `stop()` (a posledné odpálenie jednorazového/N-násobného
   časovača) nechá `elapsed() == 0` a `remaining() == period()`. Ak chceš progres držať, použi
   `pause()`.
-* **Počet opakovaní** — 0 = navždy (default), 1 = jednorazovo, N = N krát (max 255, jeden bajt).
-  Počet sa obnoví pri `begin()`, `start()` a `restart()`, nie pri `resume()`.
-* **`trigger()` odpáli, nepresúva fázu** — spúšťaná udalosť sa počíta ako ďalšie odpálenie a
-  nasledujúca perióda začína od tohto okamihu, presne ako keby perióda normálne uplynula.
+* **Počet opakovaní** — 0 = navždy (default), 1 = jednorazovo, N = N krát (jeden bajt stavu:
+  **hodnoty nad 255 sa orezú na 255**, nikdy sa nepretočia). Počet sa obnoví pri `begin()`,
+  `start()` a `restart()`, nie pri `resume()`. `repeat(ms, 0)` znamená navždy, rovnako ako
+  konštruktor.
+* **`start()` nie je `resume()`** — `start()` / `restart()` začnú sériu odznova od 0 (aj pauznutý
+  časovač sa reštartuje); `resume()` pokračuje s časom, ktorý pauznutému ostal.
+  `ChronoStopwatch::start()` je opak `ChronoTimer::start()`: pokračuje od hodnoty, ktorú `stop()`
+  zmrazil.
+* **`trigger()` odpáli, nepresúva fázu** — armed stav je príznak: prežije `setPeriod()` aj
+  `pause()`/`resume()`, zatiaľ čo `stop()`, `begin()` a `start()` ho zrušia. V armed stave
+  `elapsed()` hlási periódu (takže `expired()` je `true` a `remaining()` je `0`); spúšťaná udalosť
+  sa počíta ako ďalšie odpálenie a nasledujúca perióda začína od tohto okamihu.
 * **Bez dobiehania** — ak polluješ menej často než je perióda, `due()` odpáli raz a re-armuje sa
   od *teraz*. Ak potrebuješ vedieť, ako veľmi si bol pozadu, prečítaj `elapsed()`.
+* **Režim s pevnou frekvenciou (bez driftu)** — pri 7 ms pollovaní 1 s časovač odpáli ~3596× za
+  hodinu v default režime (každé odpálenie sa re-armuje od oneskoreného pollu).
+  `setFixedRate(true)` udrží časovač na pôvodnej mriežke (`start_ += period * (elapsed / period)`):
+  presne 3600 odpálení za hodinu, fáza sa drží a zmeškané periódy sa stále nedobiehajú dávkou. Je
+  to režim, nie stav (prežije `begin()`/`start()`/`stop()`), ignoruje sa pri perióde 0 ms a
+  triggerované odpálenie mriežku pre-ukotví na ten okamih.
 * **Perióda 0 ms** znamená, že `due()` vráti `true` pri každom volaní.
 * **ISR** — triedy len čítajú `millis()`; nečakaj, že `millis()` pôjde v ISR dopredu (prerušenie
   časovača nemôže bežať, kým je tvoj ISR aktívny).
@@ -237,7 +279,7 @@ sw.stop();                     // zmrazí; start() pokračuje, reset() vynuluje
 | `PeriodicTasks` | niekoľko nezávislých úloh v jednom `loop()` |
 | `OneShot` | jednorazový časovač s pauzou a `elapsed()`/`remaining()` |
 | `RepeatNTimes` | `repeat()` + `trigger()`: blikni 5× po stlačení tlačidla |
-| `Debounce` | udalosti tlačidla obmedzené cez `ChronoDebounce` |
+| `Debounce` | detekcia hrany + rate-limiting tlačidla cez `ChronoDebounce` |
 
 ## Migrácia z ručných časovačov
 
@@ -283,9 +325,11 @@ RP2040 (`pico`) a Renesas (`uno_r4_minima`) a púšťa `arduino-lint`.
 
 ## Prenosnosť
 
-Knižnica potrebuje len `millis()` (32-bitové) a `<stdint.h>`. Testované na AVR (Uno), ESP8266
-(NodeMCU v2), ESP32 (esp32dev), RP2040 (Pico), RP2350 (Pico 2) a Renesas RA4M1 (Uno R4 Minima);
-fungovať by mala na každom inom Arduino-kompatibilnom jadre.
+Knižnica potrebuje len `millis()` (32-bitové) a `<stdint.h>`. V CI sa kompiluje pre AVR (Uno),
+ESP8266 (NodeMCU v2), ESP32 (esp32dev), RP2040 (`pico`) a Renesas RA4M1 (Uno R4 Minima). RP2350
+(Pico 2) bol skompilovaný skôr so staršou platformou `raspberrypi` (board ID `rpipico2`, ktoré už
+v PlatformIO board indexe nie je) — nie je v CI. Hlavička je čisté C++98 bez kódu špecifického pre
+jadro, takže by mala fungovať na každom inom Arduino-kompatibilnom jadre.
 
 ## Licencia
 

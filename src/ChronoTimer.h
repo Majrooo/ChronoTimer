@@ -57,10 +57,15 @@ static inline uint32_t chronoTimerMillis() { return static_cast<uint32_t>(millis
 //     (idle, elapsed() == 0). isRunning() is false while paused - use
 //     isPaused() to tell the two apart, or isStopped() for "neither".
 //   - Repeat count: 0 = fire forever (default), 1 = one-shot, N = fire N times
-//     and stop. A stopped timer (stop(), or a series that has finished) starts
-//     the whole series over on start() / restart(). Max 255.
+//     and stop. Values above 255 are clamped to 255 (one byte of state). A
+//     stopped timer (stop(), or a series that has finished) starts the whole
+//     series over on start() / restart().
+//   - start() / restart() start the series over (elapsed() becomes 0); use
+//     resume() to continue a paused timer. ChronoStopwatch::start() is the
+//     opposite: it continues from the value stop() froze.
 //   - due() re-arms from "now", so a late poll never produces a burst of
-//     events (there is no catch-up). Use elapsed() if you need the true time.
+//     events (there is no catch-up). setFixedRate(true) keeps the timer on its
+//     original grid instead (exact average rate, phase kept, still no burst).
 //   - trigger() makes the next due() return true at once, without touching the
 //     period - handy to run a periodic task immediately at boot.
 //   - A period of 0 ms makes the timer due on every call.
@@ -78,37 +83,41 @@ class ChronoTimer {
   /// Creates a timer that starts counting now.
   /// @param periodMs period in milliseconds
   /// @param repeats  number of firings: 0 (default) = forever, 1 = one-shot,
-  ///                 N = fire N times and stop (max 255)
-  explicit ChronoTimer(uint32_t periodMs, uint8_t repeats = 0) { begin(periodMs, repeats); }
+  ///                 N = fire N times and stop (values above 255 are clamped to 255)
+  explicit ChronoTimer(uint32_t periodMs, uint32_t repeats = 0) { begin(periodMs, repeats); }
 
   /// One-shot convenience: ChronoTimer::once(200) is a running single-shot timer.
   static ChronoTimer once(uint32_t periodMs) { return ChronoTimer(periodMs, 1); }
 
   /// N-shot convenience: ChronoTimer::repeat(200, 5) fires 5 times and stops.
-  static ChronoTimer repeat(uint32_t periodMs, uint8_t repeats) {
+  /// repeats = 0 means "forever" (same as the constructor); values above 255 are
+  /// clamped to 255.
+  static ChronoTimer repeat(uint32_t periodMs, uint32_t repeats) {
     return ChronoTimer(periodMs, repeats);
   }
 
-  /// (Re)configures the timer and starts it now.
+  /// (Re)configures the timer and starts it now (the fixed-rate mode is kept).
   /// @param repeats number of firings: 0 = forever, 1 = one-shot, N = N times
-  void begin(uint32_t periodMs, uint8_t repeats = 0) {
+  ///                (values above 255 are clamped to 255)
+  void begin(uint32_t periodMs, uint32_t repeats = 0) {
     period_ = periodMs;
     saved_ = 0;
     start_ = chronoTimerMillis();
-    total_ = repeats;
-    left_ = repeats;
-    flags_ = static_cast<uint8_t>(kRunning);
+    total_ = clampRepeats(repeats);
+    left_ = total_;
+    flags_ = static_cast<uint8_t>((flags_ & kFixedRate) | kRunning);
   }
 
   /// Starts the whole series over from now (period and repeat count are kept).
   void start() { begin(period_, total_); }
   void restart() { start(); }
 
-  /// Stops the timer. elapsed() becomes 0; period and repeat count are kept,
-  /// a later start() / restart() runs the whole series again.
+  /// Stops the timer. elapsed() becomes 0; period, repeat count and the
+  /// fixed-rate mode are kept, a later start() / restart() runs the whole series
+  /// again.
   void stop() {
     saved_ = 0;
-    flags_ = 0;
+    flags_ = static_cast<uint8_t>(flags_ & kFixedRate);
   }
 
   /// Freezes the progress. resume() continues where pause() stopped.
@@ -131,12 +140,18 @@ class ChronoTimer {
   bool due() {
     if (!isRunning() || isPaused()) return false;
     const uint32_t now = chronoTimerMillis();   // ONE clock sample for test + re-arm
-    if (static_cast<uint32_t>(now - start_) < period_) return false;
-    if (total_ != 0) {              // finite series: one-shot or N-shot
-      if (--left_ == 0) stop();     // this was the last firing
-      else start_ = now;
+    const bool armed = isTriggered();
+    const uint32_t elapsed = static_cast<uint32_t>(now - start_);
+    if (!armed && elapsed < period_) return false;
+    if (armed) clearTriggered();
+    if (total_ != 0 && --left_ == 0) {          // finite series: this was the last firing
+      stop();
+      return true;
+    }
+    if (!armed && isFixedRate() && period_ != 0) {
+      start_ += period_ * (elapsed / period_);  // fixed-rate: keep the phase, no burst
     } else {
-      start_ = now;                 // periodic: re-arm from now, no catch-up
+      start_ = now;                             // re-arm from now (also after a trigger())
     }
     return true;
   }
@@ -144,21 +159,23 @@ class ChronoTimer {
   /// Makes the next due() call return true at once, without changing the period
   /// (the next period then starts from that firing). A stopped timer is started
   /// (so it fires right away); a paused timer stays paused and is due after the
-  /// next resume(). Useful to run a periodic task immediately at boot.
+  /// next resume(). The armed state survives setPeriod() and pause()/resume().
+  /// Useful to run a periodic task immediately at boot.
   void trigger() {
     if (isStopped()) start();
-    if (isPaused()) saved_ = period_;
-    else start_ = chronoTimerMillis() - period_;
+    flags_ = static_cast<uint8_t>(flags_ | kTriggered);
   }
 
   /// Same test as due() but non-consuming: it does not re-arm the timer.
   bool expired() const { return isRunning() && !isPaused() && elapsed() >= period_; }
 
   /// Milliseconds since the current period started (frozen value while paused,
-  /// 0 while stopped).
+  /// 0 while stopped). While the timer is armed by trigger() the period is
+  /// reported as elapsed, so expired() is true and remaining() is 0.
   uint32_t elapsed() const {
     if (isPaused()) return saved_;
     if (!isRunning()) return 0;
+    if (isTriggered()) return period_;
     return static_cast<uint32_t>(chronoTimerMillis() - start_);
   }
 
@@ -177,6 +194,19 @@ class ChronoTimer {
   /// may make the timer due on the next due() call.
   void setPeriod(uint32_t periodMs) { period_ = periodMs; }
 
+  /// Fixed-rate (drift-free) mode, off by default. By default a timer re-arms
+  /// from the moment due() fired, so a late poll slides the phase (no catch-up
+  /// burst). With fixed-rate mode the timer stays on its original grid: start_
+  /// advances by whole periods, so the average rate is exact and the phase is
+  /// kept, and missed periods are still not caught up in a burst. Ignored when
+  /// the period is 0 ms. The mode survives begin()/start()/stop(); a triggered
+  /// firing re-anchors the grid to that moment.
+  void setFixedRate(bool on = true) {
+    if (on) flags_ = static_cast<uint8_t>(flags_ | kFixedRate);
+    else flags_ = static_cast<uint8_t>(flags_ & ~kFixedRate);
+  }
+  bool isFixedRate() const { return (flags_ & kFixedRate) != 0; }
+
   bool isRunning() const { return (flags_ & kRunning) != 0; }
   bool isPaused() const { return (flags_ & kPaused) != 0; }
   bool isOneShot() const { return total_ == 1; }
@@ -191,14 +221,22 @@ class ChronoTimer {
   bool isStopped() const { return !isRunning() && !isPaused(); }
 
  private:
-  enum { kRunning = 0x01, kPaused = 0x02 };
+  enum { kRunning = 0x01, kPaused = 0x02, kTriggered = 0x04, kFixedRate = 0x08 };
+
+  // One byte holds the repeat count: 0 = forever, 1 = one-shot, 2..255 = N times.
+  static uint8_t clampRepeats(uint32_t repeats) {
+    return static_cast<uint8_t>(repeats > 255u ? 255u : repeats);
+  }
+
+  bool isTriggered() const { return (flags_ & kTriggered) != 0; }
+  void clearTriggered() { flags_ = static_cast<uint8_t>(flags_ & ~kTriggered); }
 
   uint32_t period_;  // period in milliseconds
   uint32_t start_;   // timestamp of the current period start (resume base while paused)
   uint32_t saved_;   // progress frozen by pause()
   uint8_t total_;    // configured number of firings: 0 = forever, 1 = one-shot, N
   uint8_t left_;     // firings still to come (reset from total_ by begin/start)
-  uint8_t flags_;    // kRunning | kPaused
+  uint8_t flags_;    // kRunning | kPaused | kTriggered | kFixedRate
 };
 
 

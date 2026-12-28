@@ -513,6 +513,165 @@ void test_trigger_twice_does_not_double_fire(void) {
   TEST_ASSERT_FALSE(t.due());
 }
 
+// --- repeats are clamped, not truncated -----------------------------------
+
+void test_repeats_are_clamped_not_truncated(void) {
+  ChronoTimer a(1, 300);                  // used to wrap to 44 (uint8_t)
+  ChronoTimer b = ChronoTimer::repeat(1, 1000);
+  ChronoTimer c(1, 256);                  // used to wrap to 0 = forever
+  TEST_ASSERT_EQUAL_UINT8(255, a.repeatsLeft());
+  TEST_ASSERT_EQUAL_UINT8(255, b.repeatsLeft());
+  TEST_ASSERT_EQUAL_UINT8(255, c.repeatsLeft());
+  ChronoTimer d;
+  d.begin(1, 100000);
+  TEST_ASSERT_EQUAL_UINT8(255, d.repeatsLeft());
+}
+
+void test_repeats_over_255_stop_after_255(void) {
+  ChronoTimer t(1, 300);
+  for (int i = 0; i < 255; i++) {
+    g_now += 1;
+    TEST_ASSERT_TRUE(t.due());
+  }
+  TEST_ASSERT_TRUE(t.isStopped());
+  g_now += 1;
+  TEST_ASSERT_FALSE(t.due());
+}
+
+void test_repeat_zero_is_forever_like_the_ctor(void) {
+  ChronoTimer t = ChronoTimer::repeat(10, 0);
+  TEST_ASSERT_FALSE(t.isOneShot());
+  TEST_ASSERT_EQUAL_UINT8(0, t.repeatsLeft());
+  for (int i = 0; i < 10; i++) {
+    g_now += 10;
+    TEST_ASSERT_TRUE(t.due());
+  }
+  TEST_ASSERT_TRUE(t.isRunning());
+}
+
+// --- trigger() is a flag: setPeriod() / pause() cannot lose it ------------
+
+void test_trigger_survives_set_period(void) {
+  ChronoTimer t(100);
+  t.trigger();
+  t.setPeriod(10000);                     // used to swallow the trigger
+  TEST_ASSERT_TRUE(t.expired());
+  TEST_ASSERT_EQUAL_UINT32(0, t.remaining());
+  TEST_ASSERT_TRUE(t.due());
+  g_now += 9999;
+  TEST_ASSERT_FALSE(t.due());             // the new period starts at the firing
+  g_now += 1;
+  TEST_ASSERT_TRUE(t.due());
+}
+
+void test_trigger_while_paused_survives_set_period_and_resume(void) {
+  ChronoTimer t(100);
+  g_now = 40;
+  t.pause();
+  t.trigger();
+  t.setPeriod(5000);
+  TEST_ASSERT_TRUE(t.isPaused());
+  TEST_ASSERT_FALSE(t.due());             // still paused
+  t.resume();
+  TEST_ASSERT_TRUE(t.due());              // due right after the resume
+  g_now += 4999;
+  TEST_ASSERT_FALSE(t.due());
+  g_now += 1;
+  TEST_ASSERT_TRUE(t.due());
+}
+
+void test_trigger_is_cleared_by_stop_and_start(void) {
+  ChronoTimer t(1000);
+  t.trigger();
+  t.stop();
+  TEST_ASSERT_FALSE(t.expired());
+  t.start();                              // a fresh series is not armed
+  TEST_ASSERT_FALSE(t.due());
+  g_now += 1000;
+  TEST_ASSERT_TRUE(t.due());
+}
+
+// --- fixed-rate (drift-free) mode -----------------------------------------
+
+void test_fixed_rate_keeps_the_average_rate(void) {
+  const uint32_t step = 7;
+  const uint32_t hour = 3600UL * 1000UL;
+  int events;
+
+  ChronoTimer fixed(1000);
+  fixed.setFixedRate(true);
+  TEST_ASSERT_TRUE(fixed.isFixedRate());
+  events = 0;
+  for (uint32_t ms = step;; ms += step) {
+    g_now = ms;
+    if (fixed.due()) events++;
+    if (ms >= hour) break;
+  }
+  TEST_ASSERT_EQUAL_INT(3600, events);    // exactly one per second
+
+  g_now = 0;
+  ChronoTimer drifting(1000);
+  events = 0;
+  for (uint32_t ms = step;; ms += step) {
+    g_now = ms;
+    if (drifting.due()) events++;
+    if (ms >= hour) break;
+  }
+  TEST_ASSERT_EQUAL_INT(3596, events);    // the default mode drifts (~1001 ms)
+  TEST_ASSERT_FALSE(drifting.isFixedRate());
+}
+
+void test_fixed_rate_wraps_around(void) {
+  g_now = 0xFFFFFF00u;                    // 256 ms before the 32-bit wrap
+  ChronoTimer t(100);
+  t.setFixedRate(true);
+  int events = 0;
+  for (int i = 0; i < 100; i++) {         // 1300 ms in 13 ms polls
+    g_now += 13;
+    if (t.due()) events++;
+  }
+  TEST_ASSERT_EQUAL_INT(13, events);
+  TEST_ASSERT_EQUAL_UINT32(0, t.elapsed());
+  g_now += 100;
+  TEST_ASSERT_TRUE(t.due());
+}
+
+void test_fixed_rate_with_zero_period_is_always_due(void) {
+  ChronoTimer t(0);
+  t.setFixedRate(true);
+  TEST_ASSERT_TRUE(t.due());
+  TEST_ASSERT_TRUE(t.due());
+  g_now = 12345;
+  TEST_ASSERT_TRUE(t.due());
+}
+
+void test_fixed_rate_mode_survives_stop_and_begin(void) {
+  ChronoTimer t(100);
+  t.setFixedRate(true);
+  t.stop();
+  TEST_ASSERT_TRUE(t.isFixedRate());      // a mode, not a state
+  t.begin(100);
+  TEST_ASSERT_TRUE(t.isFixedRate());
+  t.setFixedRate(false);
+  TEST_ASSERT_FALSE(t.isFixedRate());
+}
+
+void test_fixed_rate_n_shot_and_trigger_reanchor(void) {
+  ChronoTimer t(1000, 3);
+  t.setFixedRate(true);
+  g_now = 500;                            // 500 ms into the first period
+  t.trigger();                            // fires now and re-anchors the grid
+  TEST_ASSERT_TRUE(t.due());
+  TEST_ASSERT_EQUAL_UINT8(2, t.repeatsLeft());
+  g_now = 1499;
+  TEST_ASSERT_FALSE(t.due());
+  g_now = 1501;                           // 1001 ms after the trigger
+  TEST_ASSERT_TRUE(t.due());
+  g_now = 2501;
+  TEST_ASSERT_TRUE(t.due());
+  TEST_ASSERT_TRUE(t.isStopped());
+}
+
 // --- footprint / value semantics ------------------------------------------
 // (checked at compile time by the static_asserts at the top of this file)
 
@@ -559,6 +718,17 @@ int main(int argc, char **argv) {
   RUN_TEST(test_trigger_keeps_a_paused_timer_paused);
   RUN_TEST(test_trigger_counts_as_a_firing_in_a_finite_series);
   RUN_TEST(test_trigger_twice_does_not_double_fire);
+  RUN_TEST(test_repeats_are_clamped_not_truncated);
+  RUN_TEST(test_repeats_over_255_stop_after_255);
+  RUN_TEST(test_repeat_zero_is_forever_like_the_ctor);
+  RUN_TEST(test_trigger_survives_set_period);
+  RUN_TEST(test_trigger_while_paused_survives_set_period_and_resume);
+  RUN_TEST(test_trigger_is_cleared_by_stop_and_start);
+  RUN_TEST(test_fixed_rate_keeps_the_average_rate);
+  RUN_TEST(test_fixed_rate_wraps_around);
+  RUN_TEST(test_fixed_rate_with_zero_period_is_always_due);
+  RUN_TEST(test_fixed_rate_mode_survives_stop_and_begin);
+  RUN_TEST(test_fixed_rate_n_shot_and_trigger_reanchor);
   return UNITY_END();
 }
 

@@ -1,9 +1,15 @@
 /*
  * Debounce - button (or sensor) events limited to one per lock time.
  *
- * ChronoDebounce::accept() returns true the first time it is called and then
- * at most once per lock period; the lock restarts itself on every accepted
- * event. No delay(), no blocking.
+ * ChronoDebounce is a rate limiter, not a signal debouncer: accept() returns
+ * true the first time it is called and then at most once per lock period, and
+ * the lock restarts itself on every accepted event. A held button keeps
+ * generating events every lock period, so the example also detects the falling
+ * edge (wasDown) - one event per press.
+ *
+ * For real button contact bouncing use a dedicated library (e.g. Bounce2) and
+ * keep ChronoDebounce for what it is good at: remote controls, sensors and
+ * cheap repeat limiting.
  */
 #include <ChronoTimer.h>
 
@@ -18,9 +24,13 @@ void setup() {
 }
 
 void loop() {
-  if (digitalRead(BUTTON_PIN) == LOW && debounce.accept()) {
+  static bool wasDown = false;
+  bool down = (digitalRead(BUTTON_PIN) == LOW);
+
+  if (down && !wasDown && debounce.accept()) {   // edge + rate limit
     Serial.print(F("accepted, next one in "));
     Serial.print(debounce.lock());
     Serial.println(F(" ms"));
   }
+  wasDown = down;
 }

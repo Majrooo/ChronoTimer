@@ -34,8 +34,8 @@ void loop() {
 * **No dependencies, no allocations, no callbacks** — one header, `inline` functions, ~16 bytes
   of RAM per timer, 0 bytes if you do not use it. Interrupts are never disabled.
 * **Complete** — periodic, one-shot and N-shot modes, `pause()`/`resume()`, `trigger()` (fire
-  now), runtime `setPeriod()`, `elapsed()`/`remaining()`, plus `ChronoDebounce` (anti-repeat)
-  and `ChronoStopwatch`.
+  now), fixed-rate (drift-free) mode, runtime `setPeriod()`, `elapsed()`/`remaining()`, plus
+  `ChronoDebounce` (rate limiter) and `ChronoStopwatch`.
 * **Testable** — define `CHRONO_TIMER_USER_CLOCK` and provide `uint32_t chronoTimerMillis()`
   to run the full unit-test suite on a host with a fake clock.
 
@@ -47,7 +47,7 @@ void loop() {
 | a single delayed event | `ChronoTimer::once(ms)` | fires once, then stops |
 | a fixed number of events | `ChronoTimer::repeat(ms, n)` | fires `n` times, then stops |
 | a periodic task to run right now | `ChronoTimer::trigger()` | next `due()` is `true`, period unchanged |
-| at most one press per N ms (buttons, IR) | `ChronoDebounce` | a rate limiter — pair it with edge detection |
+| at most one press per N ms (buttons, IR) | `ChronoDebounce` | a rate limiter — pair it with edge detection; for contact bounce use Bounce2 |
 | how long something took | `ChronoStopwatch` | start / stop / restart, accumulates across stops |
 
 ## Installation
@@ -130,7 +130,27 @@ void loop() {
 
 `trigger()` does not change the period — it only makes the next `due()` return `true`. A stopped
 timer is started by `trigger()`; a paused timer stays paused and is due right after `resume()`.
-In a finite series the triggered firing counts as one of the N.
+In a finite series the triggered firing counts as one of the N. The armed state is a flag, so
+`setPeriod()` cannot lose it.
+
+### Fixed-rate (drift-free) timer
+
+```cpp
+ChronoTimer clock(1000);
+clock.setFixedRate(true);      // stay on the original grid
+
+// polled every 7 ms: 3600 firings per hour (default mode: ~3596)
+if (clock.due()) {
+  advanceTheSecondHand();
+}
+```
+
+The default mode re-arms from the moment `due()` fired, so a late poll slides the phase by a few
+ms (documented "no catch-up"). With `setFixedRate(true)` the start stays on the original grid:
+`start_ += period * (elapsed / period)` — the average rate is exact, the phase is kept, and
+missed periods are still not caught up in a burst. It is a mode, not a state (`begin()` /
+`start()` / `stop()` keep it), ignored when the period is 0 ms, and a triggered firing re-anchors
+the grid to that moment.
 
 ### Pause / resume and progress
 
@@ -142,15 +162,23 @@ t.resume();                   // continues with the remaining time
 uint32_t done = t.elapsed();
 ```
 
-### Debounce
+### Debounce (rate limiter)
 
 ```cpp
 ChronoDebounce debounce(50);   // at most one event per 50 ms
+static bool wasDown = false;   // edge detection: one event per press
 
-if (digitalRead(BUTTON_PIN) == LOW && debounce.accept()) {
+bool down = (digitalRead(BUTTON_PIN) == LOW);
+if (down && !wasDown && debounce.accept()) {
   handlePress();
 }
+wasDown = down;
 ```
+
+`ChronoDebounce` is a **rate limiter**, not a signal debouncer: a held button keeps returning
+`true` every lock period, and contact bounce can still sneak through. For real button debouncing
+use a dedicated library ([Bounce2](https://github.com/thomasfredericks/Bounce2) and friends) and
+keep `ChronoDebounce` for IR remotes, sensors and cheap repeat limiting.
 
 ### Stopwatch
 
@@ -168,18 +196,19 @@ sw.stop();                     // freezes; start() resumes, reset() clears
 | Member | Description |
 |---|---|
 | `ChronoTimer()` | Stopped timer, period 0 ms. |
-| `ChronoTimer(periodMs, repeats = 0)` | Configures and starts the timer now. `repeats`: 0 = forever, 1 = one-shot, N = N times (max 255). |
+| `ChronoTimer(periodMs, repeats = 0)` | Configures and starts the timer now. `repeats`: 0 = forever, 1 = one-shot, N = N times (**values above 255 are clamped to 255**). |
 | `static ChronoTimer::once(periodMs)` | Running one-shot timer (`repeats` = 1). |
-| `static ChronoTimer::repeat(periodMs, n)` | Running N-shot timer. |
-| `begin(periodMs, repeats = 0)` | Reconfigures and starts now (resets the series). |
-| `start()` / `restart()` | Starts the whole series over from now (keeps period and repeat count). Both names are the same call: `start()` pairs with `stop()`, `restart()` reads better after `due()`. |
-| `stop()` | Stops; `elapsed()` becomes 0, period and repeat count are kept. |
+| `static ChronoTimer::repeat(periodMs, n)` | Running N-shot timer. `n = 0` means forever (like the constructor); values above 255 are clamped. |
+| `begin(periodMs, repeats = 0)` | Reconfigures and starts now (resets the series; the fixed-rate mode is kept). |
+| `start()` / `restart()` | Starts the whole series over from now (keeps period and repeat count). Both names are the same call: `start()` pairs with `stop()`, `restart()` reads better after `due()`. It is **not** a resume — a paused timer stays paused until `resume()`, and `ChronoStopwatch::start()` is the opposite (it continues from the stopped value). |
+| `stop()` | Stops; `elapsed()` becomes 0, period, repeat count and the fixed-rate mode are kept. |
 | `pause()` / `resume()` | Freezes the progress / continues with the remaining time. The repeat count is not touched. |
 | `due()` | `true` once per period and re-arms; a one-shot stops after firing, an N-shot stops after its last firing. `false` while stopped or paused. |
-| `trigger()` | Makes the next `due()` return `true` at once; the period is unchanged. Starts a stopped timer, keeps a paused one paused, counts as one firing of a finite series. |
-| `expired()` | Non-consuming test: `true` when the period has elapsed. |
-| `elapsed()` / `remaining()` | Progress in ms / time left in ms (frozen while paused). |
+| `trigger()` | Makes the next `due()` return `true` at once; the period is unchanged. Starts a stopped timer, keeps a paused one paused, counts as one firing of a finite series. The armed state survives `setPeriod()` and `pause()`/`resume()`. |
+| `expired()` | Non-consuming test: `true` when the period has elapsed (or the timer is armed by `trigger()`). |
+| `elapsed()` / `remaining()` | Progress in ms / time left in ms (frozen while paused). While armed by `trigger()` the period is reported as elapsed. |
 | `period()` / `setPeriod(ms)` | Read / change the period; the phase is kept. |
+| `setFixedRate(on = true)` / `isFixedRate()` | Drift-free mode: stay on the original period grid instead of re-arming from the moment `due()` fired (see Notes). Off by default. |
 | `repeatsLeft()` | Firings still to come (0 = forever, or nothing left after the last one). |
 | `isRunning()` / `isPaused()` / `isOneShot()` / `isStopped()` | State queries. A paused timer is **not** running; `isStopped()` is true only when it is neither running nor paused. `isOneShot()` is `repeats == 1`. |
 
@@ -213,12 +242,26 @@ sw.stop();                     // freezes; start() resumes, reset() clears
 * **Stopped means progress discarded** — `stop()` (and the last firing of a one-shot / N-shot
   series) leaves `elapsed() == 0` and `remaining() == period()`. Use `pause()` when you want to
   keep the progress.
-* **Repeat count** — 0 = forever (default), 1 = one-shot, N = N times (max 255, one byte). The
-  count is restored by `begin()`, `start()` and `restart()`, not by `resume()`.
-* **`trigger()` fires, it does not re-phase** — the triggered event counts as the next firing and
-  the following period starts from that moment, exactly as if the period had elapsed normally.
+* **Repeat count** — 0 = forever (default), 1 = one-shot, N = N times (one byte of state:
+  **values above 255 are clamped to 255**, they never wrap). The count is restored by `begin()`,
+  `start()` and `restart()`, not by `resume()`. `repeat(ms, 0)` means forever, exactly like the
+  constructor.
+* **`start()` is not `resume()`** — `start()` / `restart()` begin the series again from 0 (even a
+  paused timer is restarted); `resume()` continues a paused timer with the time it had left.
+  `ChronoStopwatch::start()` does the opposite of `ChronoTimer::start()`: it continues from the
+  value `stop()` froze.
+* **`trigger()` fires, it does not re-phase** — the armed state is a flag: it survives
+  `setPeriod()` and `pause()`/`resume()`, while `stop()`, `begin()` and `start()` clear it. While
+  armed, `elapsed()` reports the period (so `expired()` is `true` and `remaining()` is `0`); the
+  triggered event counts as the next firing and the next period starts from that moment.
 * **No catch-up** — if you poll less often than the period, `due()` fires once and restarts from
   *now*. Read `elapsed()` if you need to know how late you were.
+* **Fixed-rate (drift-free) mode** — with 7 ms polling a 1 s timer fires ~3596 times per hour in
+  the default mode (each firing re-arms from the late poll). `setFixedRate(true)` keeps the timer
+  on its original grid (`start_ += period * (elapsed / period)`): exactly 3600 firings per hour,
+  the phase is kept and missed periods are still not caught up in a burst. It is a mode, not a
+  state (survives `begin()`/`start()`/`stop()`), ignored while the period is 0 ms, and a
+  triggered firing re-anchors the grid to that moment.
 * **A period of 0 ms** makes `due()` return `true` on every call.
 * **ISRs** — the classes only read `millis()`; do not expect `millis()` to advance inside an ISR
   (the timer interrupt cannot run while your ISR is active).
@@ -236,7 +279,7 @@ sw.stop();                     // freezes; start() resumes, reset() clears
 | `PeriodicTasks` | several independent tasks in one `loop()` |
 | `OneShot` | one-shot timer with pause/resume and `elapsed()`/`remaining()` |
 | `RepeatNTimes` | `repeat()` + `trigger()`: blink 5 times after a button press |
-| `Debounce` | button events limited by `ChronoDebounce` |
+| `Debounce` | edge detection + `ChronoDebounce` rate limiting on a button |
 
 ## Migrating from hand-written timers
 
@@ -282,9 +325,11 @@ RP2040 (`pico`) and Renesas (`uno_r4_minima`), and runs `arduino-lint`.
 
 ## Portability
 
-The library only needs `millis()` (32-bit) and `<stdint.h>`. Tested on AVR (Uno), ESP8266
-(NodeMCU v2), ESP32 (esp32dev), RP2040 (Pico), RP2350 (Pico 2) and Renesas RA4M1 (Uno R4 Minima);
-it should work on any other Arduino-compatible core as well.
+The library only needs `millis()` (32-bit) and `<stdint.h>`. Compiled in CI for AVR (Uno), ESP8266
+(NodeMCU v2), ESP32 (esp32dev), RP2040 (`pico`) and Renesas RA4M1 (Uno R4 Minima). RP2350
+(Pico 2) was compiled earlier with an older `raspberrypi` platform (`rpipico2` board ID, which is
+no longer in the PlatformIO board index) — it is not part of CI. The header is plain C++98 with no
+core-specific code, so it should work on any other Arduino-compatible core as well.
 
 ## License
 
