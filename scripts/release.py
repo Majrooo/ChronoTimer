@@ -352,12 +352,37 @@ def create_release(name, tag, version):
             pass
 
 
-def publish(pio, username, name, version):
+def registry_versions(username, name):
+    """Version names of the package in the PlatformIO registry (None when unavailable)."""
+    import urllib.request
+
+    url = "https://api.registry.platformio.org/v3/packages/%s/library/%s" % (username, name)
+    try:
+        with urllib.request.urlopen(url, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+    return [str(v.get("name")) for v in data.get("versions", [])]
+
+
+def publish(pio, username, name, version, timeout_s=180):
     run([pio, "pkg", "publish", "--owner", username, "--no-interactive"])
-    proc = run([pio, "pkg", "show", "-t", "library", "%s/%s" % (username, name)], check=False)
-    if proc.returncode != 0:
-        die("published, but 'pio pkg show' cannot find %s/%s yet" % (username, name))
-    out("      registry: %s/%s %s" % (username, name, version))
+    # 'pio pkg show' caches the registry response, so ask the registry API directly
+    out("      waiting for the registry to list %s (up to %d min) ..." % (version, timeout_s // 60))
+    started = time.time()
+    last_print = 0
+    while time.time() - started < timeout_s:
+        versions = registry_versions(username, name)
+        if versions and version in versions:
+            out("      registry: %s/%s %s (versions: %s)" % (username, name, version, ", ".join(versions)))
+            return
+        elapsed = int(time.time() - started)
+        if elapsed - last_print >= 15:
+            out("      ... %ds" % elapsed)
+            last_print = elapsed
+        time.sleep(5)
+    die("published, but the registry does not list %s after %ds - check "
+        "https://registry.platformio.org/libraries/%s/%s" % (version, timeout_s, username, name))
 
 
 def main():
