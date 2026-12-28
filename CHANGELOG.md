@@ -6,6 +6,24 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/release.py` - one-command release for maintainers: preflight checks (clean tree, `main`
+  not behind `origin`, `gh` login, PlatformIO login with a wait for `pio account login`,
+  `pio test -e native`), version bump in `library.properties` / `library.json` / `CHANGELOG.md`,
+  commit + annotated tag, push, wait for CI on the tag, GitHub release from the CHANGELOG section
+  and `pio pkg publish`. Modes: `--dry-run`, `--check`, `--notes`, `--skip-tests`, `--no-publish`,
+  `--no-ci-wait`; `RELEASE.md` documents the process.
+- CI runs `scripts/release.py --check`: `library.properties`, `library.json` and (on a tag build)
+  the tag name have to agree.
+
+### Changed
+
+- Metadata: the `library.properties` sentence/paragraph and the `library.json` description now
+  mention the N-shot mode and `trigger()`; `library.json` keywords add `n-shot` and `trigger`.
+  No code changes.
+- `LICENSE`: copyright name `Majroo` -> `Majrooo`.
+
 ## [1.0.0] - 2026-12-27
 
 ### Added
