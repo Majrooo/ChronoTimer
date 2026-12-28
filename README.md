@@ -252,8 +252,9 @@ sw.stop();                     // freezes; start() resumes, reset() clears
   value `stop()` froze.
 * **`trigger()` fires, it does not re-phase** — the armed state is a flag: it survives
   `setPeriod()` and `pause()`/`resume()`, while `stop()`, `begin()` and `start()` clear it. While
-  armed, `elapsed()` reports the period (so `expired()` is `true` and `remaining()` is `0`); the
-  triggered event counts as the next firing and the next period starts from that moment.
+  armed, `elapsed()` reports the period (`remaining()` is `0`, `expired()` is `true` — a paused
+  timer still reports `expired() == false` and is due right after `resume()`); the triggered event
+  counts as the next firing and the next period starts from that moment.
 * **No catch-up** — if you poll less often than the period, `due()` fires once and restarts from
   *now*. Read `elapsed()` if you need to know how late you were.
 * **Fixed-rate (drift-free) mode** — with 7 ms polling a 1 s timer fires ~3596 times per hour in
@@ -305,7 +306,8 @@ used a `lastPress` comparison to rate-limit a button or an IR remote, use `Chron
 
 ## Tests
 
-The unit tests run on the host with a fake clock (PlatformIO + Unity, 58 cases):
+The unit tests run on the host with a fake clock (PlatformIO + Unity, 71 cases, built with
+`-Wall -Wextra -Werror`):
 
 ```sh
 pio test -e native

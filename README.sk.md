@@ -252,8 +252,9 @@ sw.stop();                     // zmrazí; start() pokračuje, reset() vynuluje
   zmrazil.
 * **`trigger()` odpáli, nepresúva fázu** — armed stav je príznak: prežije `setPeriod()` aj
   `pause()`/`resume()`, zatiaľ čo `stop()`, `begin()` a `start()` ho zrušia. V armed stave
-  `elapsed()` hlási periódu (takže `expired()` je `true` a `remaining()` je `0`); spúšťaná udalosť
-  sa počíta ako ďalšie odpálenie a nasledujúca perióda začína od tohto okamihu.
+  `elapsed()` hlási periódu (`remaining()` je `0`, `expired()` je `true` — pauznutý časovač však
+  hlási `expired() == false` a je due hneď po `resume()`); spúšťaná udalosť sa počíta ako ďalšie
+  odpálenie a nasledujúca perióda začína od tohto okamihu.
 * **Bez dobiehania** — ak polluješ menej často než je perióda, `due()` odpáli raz a re-armuje sa
   od *teraz*. Ak potrebuješ vedieť, ako veľmi si bol pozadu, prečítaj `elapsed()`.
 * **Režim s pevnou frekvenciou (bez driftu)** — pri 7 ms pollovaní 1 s časovač odpáli ~3596× za
@@ -305,7 +306,8 @@ porovnával `lastPress` na rate-limit tlačidla alebo IR ovládača, použi `Chr
 
 ## Testy
 
-Unit testy bežia na hostiteľskom počítači s falošnými hodinami (PlatformIO + Unity, 58 prípadov):
+Unit testy bežia na hostiteľskom počítači s falošnými hodinami (PlatformIO + Unity, 71 prípadov,
+build s `-Wall -Wextra -Werror`):
 
 ```sh
 pio test -e native

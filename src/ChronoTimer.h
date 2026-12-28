@@ -84,7 +84,9 @@ class ChronoTimer {
   /// @param periodMs period in milliseconds
   /// @param repeats  number of firings: 0 (default) = forever, 1 = one-shot,
   ///                 N = fire N times and stop (values above 255 are clamped to 255)
-  explicit ChronoTimer(uint32_t periodMs, uint32_t repeats = 0) { begin(periodMs, repeats); }
+  explicit ChronoTimer(uint32_t periodMs, uint32_t repeats = 0) : flags_(0) {
+    begin(periodMs, repeats);
+  }
 
   /// One-shot convenience: ChronoTimer::once(200) is a running single-shot timer.
   static ChronoTimer once(uint32_t periodMs) { return ChronoTimer(periodMs, 1); }
@@ -171,11 +173,12 @@ class ChronoTimer {
 
   /// Milliseconds since the current period started (frozen value while paused,
   /// 0 while stopped). While the timer is armed by trigger() the period is
-  /// reported as elapsed, so expired() is true and remaining() is 0.
+  /// reported as elapsed, so remaining() is 0 and expired() is true - a paused
+  /// timer still reports expired() == false and is due right after resume().
   uint32_t elapsed() const {
+    if (isTriggered()) return period_;
     if (isPaused()) return saved_;
     if (!isRunning()) return 0;
-    if (isTriggered()) return period_;
     return static_cast<uint32_t>(chronoTimerMillis() - start_);
   }
 

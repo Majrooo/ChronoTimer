@@ -3,6 +3,8 @@
 
 #include <unity.h>
 
+#include <cstring>
+#include <new>
 #include <type_traits>
 
 #include "ChronoTimer.h"
@@ -672,6 +674,50 @@ void test_fixed_rate_n_shot_and_trigger_reanchor(void) {
   TEST_ASSERT_TRUE(t.isStopped());
 }
 
+// --- construction on uninitialised memory ---------------------------------
+
+// The 2-argument constructor must initialise flags_ before begin() reads it
+// (begin() keeps the fixed-rate bit). Constructing on a dirty buffer used to
+// leave random flags, so a local or heap timer could start in fixed-rate mode.
+void test_constructor_initialises_flags_on_dirty_memory(void) {
+  unsigned char storage[sizeof(ChronoTimer)];
+
+  std::memset(storage, 0xFF, sizeof(storage));
+  ChronoTimer *plain = new (storage) ChronoTimer(100);
+  TEST_ASSERT_FALSE(plain->isFixedRate());
+  TEST_ASSERT_TRUE(plain->isRunning());
+  TEST_ASSERT_FALSE(plain->isOneShot());
+  TEST_ASSERT_EQUAL_UINT32(100, plain->period());
+  plain->~ChronoTimer();
+
+  std::memset(storage, 0xFF, sizeof(storage));
+  ChronoTimer *series = new (storage) ChronoTimer(ChronoTimer::repeat(100, 2));
+  TEST_ASSERT_FALSE(series->isFixedRate());
+  TEST_ASSERT_EQUAL_UINT8(2, series->repeatsLeft());
+  series->~ChronoTimer();
+}
+
+void test_paused_armed_timer_reports_zero_remaining(void) {
+  ChronoTimer t(1000);
+  g_now = 300;
+  t.pause();
+  t.trigger();
+  TEST_ASSERT_TRUE(t.isPaused());
+  TEST_ASSERT_EQUAL_UINT32(1000, t.elapsed());   // armed: the period counts as elapsed
+  TEST_ASSERT_EQUAL_UINT32(0, t.remaining());
+  TEST_ASSERT_FALSE(t.expired());                // a paused timer is never expired
+  TEST_ASSERT_FALSE(t.due());
+  g_now = 9000;
+  t.resume();
+  TEST_ASSERT_TRUE(t.isRunning());
+  TEST_ASSERT_FALSE(t.isPaused());
+  TEST_ASSERT_TRUE(t.due());                     // fires right after the resume
+  g_now = 9999;
+  TEST_ASSERT_FALSE(t.due());                    // the next period starts at the firing
+  g_now = 10000;
+  TEST_ASSERT_TRUE(t.due());
+}
+
 // --- footprint / value semantics ------------------------------------------
 // (checked at compile time by the static_asserts at the top of this file)
 
@@ -729,6 +775,8 @@ int main(int argc, char **argv) {
   RUN_TEST(test_fixed_rate_with_zero_period_is_always_due);
   RUN_TEST(test_fixed_rate_mode_survives_stop_and_begin);
   RUN_TEST(test_fixed_rate_n_shot_and_trigger_reanchor);
+  RUN_TEST(test_constructor_initialises_flags_on_dirty_memory);
+  RUN_TEST(test_paused_armed_timer_reports_zero_remaining);
   return UNITY_END();
 }
 

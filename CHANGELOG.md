@@ -6,6 +6,22 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The `ChronoTimer(periodMs, repeats)` constructor left `flags_` uninitialised before `begin()`
+  read it (to keep the fixed-rate bit). A global timer was fine (zero-initialised), but a local
+  or heap-allocated one could start in fixed-rate mode by chance - `once()` and `repeat()` too.
+  Found in a review of 1.1.0; the constructor now initialises `flags_(0)`.
+- `elapsed()` checked the paused state before the trigger flag, so a paused + triggered timer
+  reported a non-zero `remaining()` although it was armed. An armed timer now always reports the
+  period as elapsed (`remaining() == 0`; a paused timer still reports `expired() == false` and is
+  due right after `resume()`).
+
+### Changed
+
+- The native test build uses `-Wall -Wextra -Werror` (it would have caught the uninitialised
+  read); 69 -> 71 tests (placement new on a 0xFF buffer, paused + armed).
+
 ## [1.1.0] - 2026-12-28
 
 ### Added
