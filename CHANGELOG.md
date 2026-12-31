@@ -6,6 +6,8 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-31
+
 ### Added
 
 - `ChronoRate::tryAcquire(maxCount, windowMs)` - the gate form: it records the event and
@@ -129,7 +131,8 @@ and the project uses [semantic versioning](https://semver.org/).
 - Metadata for both registries: `library.properties` (Arduino Library Manager) and
   `library.json` (PlatformIO Registry).
 
-[Unreleased]: https://github.com/Majrooo/ChronoTimer/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/Majrooo/ChronoTimer/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/Majrooo/ChronoTimer/releases/tag/v1.2.1
 [1.2.0]: https://github.com/Majrooo/ChronoTimer/releases/tag/v1.2.0
 [1.1.1]: https://github.com/Majrooo/ChronoTimer/releases/tag/v1.1.1
 [1.1.0]: https://github.com/Majrooo/ChronoTimer/releases/tag/v1.1.0
