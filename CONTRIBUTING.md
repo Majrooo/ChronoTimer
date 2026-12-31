@@ -40,8 +40,8 @@ submission checks.
 1. **`src/ChronoTimer.h` stays C++98-clean** — no STL, no `auto`, no `constexpr`, no lambdas.
    The tests may use C++11 (`-std=gnu++11` is set for the `native` env only).
 2. **Footprint** — `sizeof(ChronoTimer) <= 16`, `sizeof(ChronoDebounce) <= 12`,
-   `sizeof(ChronoStopwatch) <= 12` and all three stay trivially copyable (checked by
-   `static_assert` in the tests).
+   `sizeof(ChronoStopwatch) <= 12`, `sizeof(ChronoRate<N>) == 4*N + 4`, and all four stay
+   trivially copyable (checked by `static_assert` in the tests).
 3. **Every behaviour change gets a unit test** (and a wraparound test if time arithmetic is
    involved).
 4. **API changes touch all of**: `src/ChronoTimer.h`, the unit tests, `README.md`,

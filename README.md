@@ -8,7 +8,8 @@
 [![Arduino Library Manager](https://img.shields.io/badge/Arduino%20Library%20Manager-ChronoTimer-00979D.svg)](https://www.arduino.cc/reference/en/libraries/chronotimer/)
 
 Tiny, rollover-safe `millis()` timers for Arduino and friends — periodic timers, one-shots,
-N-shot series, debounce and a stopwatch in a single header, with no dependencies.
+N-shot series, debounce, a sliding-window rate limiter and a stopwatch in a single header, with no
+dependencies.
 
 ```cpp
 #include <ChronoTimer.h>
@@ -35,7 +36,8 @@ void loop() {
   of RAM per timer, 0 bytes if you do not use it. Interrupts are never disabled.
 * **Complete** — periodic, one-shot and N-shot modes, `pause()`/`resume()`, `trigger()` (fire
   now), fixed-rate (drift-free) mode, runtime `setPeriod()`, `elapsed()`/`remaining()`, plus
-  `ChronoDebounce` (rate limiter) and `ChronoStopwatch`.
+  `ChronoDebounce` (anti-repeat lockout), `ChronoRate<N>` (events per sliding window) and
+  `ChronoStopwatch`.
 * **Testable** — define `CHRONO_TIMER_USER_CLOCK` and provide `uint32_t chronoTimerMillis()`
   to run the full unit-test suite on a host with a fake clock.
 
@@ -48,6 +50,7 @@ void loop() {
 | a fixed number of events | `ChronoTimer::repeat(ms, n)` | fires `n` times, then stops |
 | a periodic task to run right now | `ChronoTimer::trigger()` | next `due()` is `true`, period unchanged |
 | at most one press per N ms (buttons, IR) | `ChronoDebounce` | a rate limiter — pair it with edge detection; for contact bounce use Bounce2 |
+| at most N events per time window (login, API limits) | `ChronoRate<N>` | sliding-window counter — keep `N > maxCount` |
 | how long something took | `ChronoStopwatch` | start / stop / restart, accumulates across stops |
 
 ## Installation
@@ -189,6 +192,24 @@ uint32_t ms = sw.elapsed();    // keeps counting
 sw.stop();                     // freezes; start() resumes, reset() clears
 ```
 
+### Rate limit (sliding window)
+
+```cpp
+ChronoRate<8> attempts;                     // ring of 8 timestamps
+
+if (attempts.count(30000) >= 5) {           // non-consuming check
+  // 5 attempts already inside the 30 s window
+} else {
+  attempts.note();                          // record the accepted attempt
+}
+
+if (attempts.hit(5, 30000)) { ... }         // one-liner: note() + true at the limit
+```
+
+`ChronoDebounce` asks *may I react again yet?* (a minimum time between two events);
+`ChronoRate` asks *have there been too many already?* (a maximum number of events inside a
+sliding window) - the classic too-many-requests / login-attempt pattern.
+
 ## API reference
 
 ### `ChronoTimer`
@@ -232,6 +253,18 @@ sw.stop();                     // freezes; start() resumes, reset() clears
 | `elapsed()` | Milliseconds accumulated so far. |
 | `isRunning()` | State query. |
 
+### `ChronoRate<N>`
+
+Template over the number of timestamp slots (footprint `4*N + 4` bytes; keep `N > maxCount`).
+
+| Member | Description |
+|---|---|
+| `ChronoRate<N>()` | Empty limiter: every slot cleared, ready to use (safe at global scope). |
+| `note()` | Records an event stamped with the current time and advances the ring. |
+| `count(windowMs)` | Events recorded within the last `windowMs` ms, saturated at `N`. Non-consuming. |
+| `hit(maxCount, windowMs)` | `note()` plus `true` when the window now holds at least `maxCount` events. |
+| `clear()` | Forgets every recorded event. |
+
 ## Notes and limits
 
 * **Wraparound** — the comparison is `(uint32_t)(now - start) >= period`, so it works across the
@@ -264,6 +297,13 @@ sw.stop();                     // freezes; start() resumes, reset() clears
   state (survives `begin()`/`start()`/`stop()`), ignored while the period is 0 ms, and a
   triggered firing re-anchors the grid to that moment.
 * **A period of 0 ms** makes `due()` return `true` on every call.
+* **`ChronoRate<N>` needs `N > maxCount`** - `count()` can never exceed the number of ring
+  slots, so a `maxCount >= N` limit could never be reached (the bug this class was written to
+  eliminate). The window is an argument of every call (the ring remembers only timestamps), and
+  an event recorded at `millis() == 0` is stored as `1` (0 marks an empty slot), so it is first
+  counted from the next millisecond on. Like every `millis()`-based history, a slot that was
+  not rewritten for a full wrap of 2^32 ms counts as fresh again - call `clear()` after a very
+  long idle period if that matters for you.
 * **ISRs** — the classes only read `millis()`; do not expect `millis()` to advance inside an ISR
   (the timer interrupt cannot run while your ISR is active).
 * **Multicore** (ESP32 / RP2040 / RP2350) — not thread-safe; use one instance from one context
@@ -281,6 +321,7 @@ sw.stop();                     // freezes; start() resumes, reset() clears
 | `OneShot` | one-shot timer with pause/resume and `elapsed()`/`remaining()` |
 | `RepeatNTimes` | `repeat()` + `trigger()`: blink 5 times after a button press |
 | `Debounce` | edge detection + `ChronoDebounce` rate limiting on a button |
+| `RateLimit` | sliding-window limit: 5 button attempts per 30 s (`ChronoRate<N>`) |
 
 ## Migrating from hand-written timers
 
@@ -306,7 +347,7 @@ used a `lastPress` comparison to rate-limit a button or an IR remote, use `Chron
 
 ## Tests
 
-The unit tests run on the host with a fake clock (PlatformIO + Unity, 71 cases, built with
+The unit tests run on the host with a fake clock (PlatformIO + Unity, 87 cases, built with
 `-Wall -Wextra -Werror`):
 
 ```sh

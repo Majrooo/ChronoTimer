@@ -8,7 +8,7 @@
 [![Arduino Library Manager](https://img.shields.io/badge/Arduino%20Library%20Manager-ChronoTimer-00979D.svg)](https://www.arduino.cc/reference/en/libraries/chronotimer/)
 
 Malé, rollover-safe `millis()` časovače pre Arduino a spol. — periodické časovače, jednorazové,
-N-násobné série, debounce a stopky v jednej hlavičke, bez závislostí.
+N-násobné série, debounce, klzavý rate limiter a stopky v jednej hlavičke, bez závislostí.
 
 ```cpp
 #include <ChronoTimer.h>
@@ -36,7 +36,8 @@ void loop() {
   RAM na časovač, 0 bajtov ak knižnicu nepoužívate. Prerušenia sa nikdy nezakazujú.
 * **Kompletné** — periodický, jednorazový aj N-násobný režim, `pause()`/`resume()`, `trigger()`
   (odpáľ hneď), režim s pevnou frekvenciou, `setPeriod()` za behu, `elapsed()`/`remaining()`, plus
-  `ChronoDebounce` (rate-limiter) a `ChronoStopwatch`.
+  `ChronoDebounce` (anti-repeat lockout), `ChronoRate<N>` (udalosti za klzavé okno) a
+  `ChronoStopwatch`.
 * **Testovateľné** — definuj `CHRONO_TIMER_USER_CLOCK` a poskytni `uint32_t chronoTimerMillis()`
   a celá testovacia sada beží na hostiteľskom počítači s falošnými hodinami.
 
@@ -49,6 +50,7 @@ void loop() {
 | pevný počet udalostí | `ChronoTimer::repeat(ms, n)` | odpáli `n` krát, potom sa zastaví |
 | periodickú úlohu spustiť hneď teraz | `ChronoTimer::trigger()` | najbližšie `due()` je `true`, perióda sa nemení |
 | najviac jeden stisk za N ms (tlačidlá, IR) | `ChronoDebounce` | je to rate-limiter — kombinuj s detekciou hrany; na zákmit kontaktov použi Bounce2 |
+| najviac N udalostí za časové okno (login, API limity) | `ChronoRate<N>` | klzavé počítadlo — dodrž `N > maxCount` |
 | ako dlho niečo trvalo | `ChronoStopwatch` | start / stop / restart, sčíta aj cez zastavenia |
 
 ## Inštalácia
@@ -189,6 +191,24 @@ uint32_t ms = sw.elapsed();    // počíta ďalej
 sw.stop();                     // zmrazí; start() pokračuje, reset() vynuluje
 ```
 
+### Rate limit (klzavé okno)
+
+```cpp
+ChronoRate<8> attempts;                     // ring 8 časových slotov
+
+if (attempts.count(30000) >= 5) {           // nekonzumujúci test
+  // 5 pokusov v 30 s okne už je
+} else {
+  attempts.note();                          // zaznamenaj prijatý pokus
+}
+
+if (attempts.hit(5, 30000)) { ... }         // na jeden riadok: note() + true na limite
+```
+
+`ChronoDebounce` sa pýta *môžem reagovať znova?* (minimálny čas medzi dvoma udalosťami);
+`ChronoRate` sa pýta *už bolo príliš veľa udalostí?* (maximálny počet udalostí v klzavom
+okne) — klasický vzor too-many-requests / obmedzenie pokusov o prihlásenie.
+
 ## API prehľad
 
 ### `ChronoTimer`
@@ -232,6 +252,18 @@ sw.stop();                     // zmrazí; start() pokračuje, reset() vynuluje
 | `elapsed()` | Dosiaľ nazbierané milisekundy. |
 | `isRunning()` | Dotaz na stav. |
 
+### `ChronoRate<N>`
+
+Šablóna nad počtom časových slotov (footprint `4*N + 4` bajtov; dodrž `N > maxCount`).
+
+| Člen | Popis |
+|---|---|
+| `ChronoRate<N>()` | Prázdny limiter: každý slot vynulovaný, pripravený na použitie (bezpečné na globálnej úrovni). |
+| `note()` | Zaznamená udalosť aktuálnym časom a posunie ring. |
+| `count(windowMs)` | Udalosti za posledných `windowMs` ms, saturované na `N`. Nekonzumujúce. |
+| `hit(maxCount, windowMs)` | `note()` + `true`, keď okno drží aspoň `maxCount` udalostí. |
+| `clear()` | Zabudne všetky zaznamenané udalosti. |
+
 ## Poznámky a limity
 
 * **Pretečenie (wraparound)** — porovnanie je `(uint32_t)(now - start) >= period`, takže funguje
@@ -264,6 +296,13 @@ sw.stop();                     // zmrazí; start() pokračuje, reset() vynuluje
   to režim, nie stav (prežije `begin()`/`start()`/`stop()`), ignoruje sa pri perióde 0 ms a
   triggerované odpálenie mriežku pre-ukotví na ten okamih.
 * **Perióda 0 ms** znamená, že `due()` vráti `true` pri každom volaní.
+* **`ChronoRate<N>` vyžaduje `N > maxCount`** — `count()` nikdy nepresiahne počet slotov
+  v ringu, takže limit `maxCount >= N` by sa nikdy nedal dosiahnuť (chyba, kvôli ktorej táto
+  trieda vznikla). Okno je argument každého volania (ring si pamätá len časové pečiatky) a
+  udalosť zaznamenaná o `millis() == 0` sa uloží ako `1` (0 znamená prázdny slot), takže sa
+  počíta až od nasledujúcej milisekundy. Rovnako ako každá história založená na `millis()`,
+  slot, ktorý sa neprepísal celý wrap 2^32 ms, sa opäť tvári ako čerstvý - ak na tom záleží,
+  zavolaj `clear()` po veľmi dlhom nečinnom období.
 * **ISR** — triedy len čítajú `millis()`; nečakaj, že `millis()` pôjde v ISR dopredu (prerušenie
   časovača nemôže bežať, kým je tvoj ISR aktívny).
 * **Multicore** (ESP32 / RP2040 / RP2350) — nie je thread-safe; používaj jednu inštanciu z jedného
@@ -281,6 +320,7 @@ sw.stop();                     // zmrazí; start() pokračuje, reset() vynuluje
 | `OneShot` | jednorazový časovač s pauzou a `elapsed()`/`remaining()` |
 | `RepeatNTimes` | `repeat()` + `trigger()`: blikni 5× po stlačení tlačidla |
 | `Debounce` | detekcia hrany + rate-limiting tlačidla cez `ChronoDebounce` |
+| `RateLimit` | klzavé okno: 5 pokusov tlačidlom za 30 s (`ChronoRate<N>`) |
 
 ## Migrácia z ručných časovačov
 
@@ -306,7 +346,7 @@ porovnával `lastPress` na rate-limit tlačidla alebo IR ovládača, použi `Chr
 
 ## Testy
 
-Unit testy bežia na hostiteľskom počítači s falošnými hodinami (PlatformIO + Unity, 71 prípadov,
+Unit testy bežia na hostiteľskom počítači s falošnými hodinami (PlatformIO + Unity, 87 prípadov,
 build s `-Wall -Wextra -Werror`):
 
 ```sh

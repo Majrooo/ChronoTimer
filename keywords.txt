@@ -9,6 +9,7 @@
 ChronoTimer	KEYWORD1
 ChronoDebounce	KEYWORD1
 ChronoStopwatch	KEYWORD1
+ChronoRate	KEYWORD1
 
 #######################################
 # Methods and Functions (KEYWORD2)
@@ -39,6 +40,10 @@ ready	KEYWORD2
 reset	KEYWORD2
 setLock	KEYWORD2
 lock	KEYWORD2
+note	KEYWORD2
+count	KEYWORD2
+hit	KEYWORD2
+clear	KEYWORD2
 
 #######################################
 # Constants (LITERAL1)

@@ -6,6 +6,13 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `ChronoRate<N>` - sliding-window rate limiter: at most `maxCount` events per
+  `windowMs` window, counted over a ring of `N` timestamps (`note()`, `count()`,
+  `hit()`, `clear()`). Check-then-record friendly, rollover-safe, no allocations;
+  footprint `4*N + 4` bytes, constraint `N > maxCount` documented.
+
 ## [1.1.1] - 2026-12-28
 
 ### Fixed
