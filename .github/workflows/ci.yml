@@ -65,4 +65,7 @@ jobs:
       - uses: arduino/arduino-lint-action@v3
         with:
           compliance: strict
-          library-manager: submit
+          # The library is in the Library Manager index since 2026-12-28; "submit"
+          # mode now fails with LP017 (name already in use), "update" is the right
+          # mode for an already-submitted library.
+          library-manager: update
