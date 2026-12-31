@@ -6,6 +6,8 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-31
+
 ### Added
 
 - `ChronoRate<N>` - sliding-window rate limiter: at most `maxCount` events per
@@ -106,7 +108,8 @@ and the project uses [semantic versioning](https://semver.org/).
 - Metadata for both registries: `library.properties` (Arduino Library Manager) and
   `library.json` (PlatformIO Registry).
 
-[Unreleased]: https://github.com/Majrooo/ChronoTimer/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/Majrooo/ChronoTimer/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Majrooo/ChronoTimer/releases/tag/v1.2.0
 [1.1.1]: https://github.com/Majrooo/ChronoTimer/releases/tag/v1.1.1
 [1.1.0]: https://github.com/Majrooo/ChronoTimer/releases/tag/v1.1.0
 [1.0.1]: https://github.com/Majrooo/ChronoTimer/releases/tag/v1.0.1

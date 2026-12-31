@@ -1,6 +1,6 @@
 {
   "name": "ChronoTimer",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Tiny rollover-safe millis() timers: periodic, one-shot, N-shot, debounce and stopwatch. Header-only, no dependencies, non-blocking.",
   "keywords": [
     "timer",
