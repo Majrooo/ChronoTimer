@@ -358,84 +358,102 @@ class ChronoStopwatch {
 //
 //   ChronoRate<5> attempts;                // ring of 5 timestamp slots
 //
-//   if (attempts.count(30000) >= 5) {      // non-consuming check
-//     // rate limited
+//   if (attempts.tryAcquire(5, 30000)) {   // accept while fewer than 5 events
+//     serve();                             // are inside the 30 s window
 //   } else {
-//     attempts.note();                     // record the attempt
+//     reject();                            // rejected attempts are NOT recorded
 //   }
 //
-//   if (attempts.hit(5, 30000)) { ... }    // note() + true when the window
-//                                          // now holds 5 events (one line)
+//   if (attempts.hit(5, 30000)) { ... }    // record an event, then report whether
+//                                          // the window reached the limit
 //
 // Notes:
 //   - ChronoDebounce limits the rate in time (a minimum of N ms between two
 //     events); ChronoRate limits the count (at most maxCount events inside a
 //     sliding window). Both definitions are listed side by side in the README.
-//   - N = number of timestamp slots in the ring. Keep N > maxCount: count()
-//     can never exceed N, so a maxCount >= N could never be reached (the bug
-//     this class was written to eliminate).
+//   - N = number of timestamp slots in the ring. The rule is N >= maxCount:
+//     count() can never exceed N, so N == maxCount works while a maxCount > N
+//     could never be reached - tryAcquire() and hit() clamp maxCount to N, so
+//     the effective limit is min(maxCount, N).
+//   - tryAcquire() is the gate: it checks first and records only accepted
+//     events. hit() is record-and-report: it records every event, including
+//     rejected ones, so as a gate it would block the last allowed attempt and
+//     let a retrying client keep the window full forever.
 //   - The window is an argument of every call, not stored state - the same
 //     ring can be checked against different windows.
-//   - Rollover-safe: ages are computed as (uint32_t)(now - ts).
-//   - millis() == 0 is stored as 1 (0 marks an empty slot), so an event
-//     recorded at t = 0 is not counted during millisecond 0 itself.
+//   - Rollover-safe: ages are computed as (uint32_t)(now - ts), and events
+//     recorded at millis() == 0 count like any other (used_ tracks the
+//     occupied slots instead of a sentinel timestamp).
 //   - Like every millis()-based history, a slot that has not been rewritten
 //     for a full 2^32 ms wrap counts as fresh again - call clear() after a
 //     very long idle period if that matters for your use case.
-//   - Requires N >= 1 (checked at compile time). No allocations:
-//     uint32_t ts_[N] lives inside the
-//     object; the footprint is 4*N + 4 bytes and the class stays trivially
+//   - Requires N >= 1 (checked at compile time). No allocations: uint32_t
+//     ts_[N] lives inside the object; the footprint is 4*N + 4 bytes
+//     (timestamps + two index bytes + padding) and the class stays trivially
 //     copyable (checked by static_assert in the tests).
 //   - Not thread-safe: use one instance from one context.
 //
 template <uint8_t N>
 class ChronoRate {
  public:
-  /// Creates an empty limiter: every slot cleared, ready to use (safe at
+  /// Creates an empty limiter: no slots occupied, ready to use (safe at
   /// global scope - the constructor only writes its own state).
-  ChronoRate() : next_(0) { clear(); }
+  ChronoRate() : next_(0), used_(0) {}
 
   /// Records an event stamped with the current time and advances the ring.
-  /// A millis() of 0 is stored as 1, because 0 marks an empty slot.
   void note() {
-    const uint32_t now = chronoTimerMillis();
-    ts_[next_] = now ? now : 1;
+    ts_[next_] = chronoTimerMillis();
     if (++next_ == N) next_ = 0;
+    if (used_ < N) ++used_;
   }
 
-  /// Number of events recorded within the last windowMs milliseconds,
-  /// saturated at N (keep N > maxCount so a limit can actually be reached).
-  /// Non-consuming: the ring is left untouched.
+  /// Number of recorded events within the last windowMs milliseconds,
+  /// saturated at N. Non-consuming: the ring is left untouched. An event
+  /// recorded at millis() == 0 counts like any other.
   uint8_t count(uint32_t windowMs) const {
     const uint32_t now = chronoTimerMillis();
     uint8_t n = 0;
-    for (uint8_t i = 0; i < N; ++i) {
-      if (ts_[i] != 0 && static_cast<uint32_t>(now - ts_[i]) < windowMs) ++n;
+    for (uint8_t i = 0; i < used_; ++i) {
+      if (static_cast<uint32_t>(now - ts_[i]) < windowMs) ++n;
     }
     return n;
   }
 
-  /// Records an event (note()) and returns true when the window holds at
-  /// least maxCount events - the one-line form of the check-then-record
-  /// pattern above. Keep N > maxCount: with maxCount >= N this never returns
-  /// true.
-  bool hit(uint8_t maxCount, uint32_t windowMs) {
+  /// The gate: records the event and returns true only when fewer than
+  /// maxCount events are inside the window; at the limit it returns false
+  /// WITHOUT recording, so rejected attempts do not extend the window.
+  /// maxCount is clamped to N (effective limit min(maxCount, N)); a
+  /// maxCount of 0 accepts nothing.
+  bool tryAcquire(uint8_t maxCount, uint32_t windowMs) {
+    uint8_t limit = (maxCount > N) ? N : maxCount;
+    if (count(windowMs) >= limit) return false;
     note();
-    return count(windowMs) >= maxCount;
+    return true;
   }
 
-  /// Forgets every recorded event (the ring becomes empty).
+  /// Records an event (note()) and then reports whether the window now holds
+  /// at least maxCount events (maxCount clamped to N). Record-and-report,
+  /// NOT a gate: it also records rejected attempts - use tryAcquire() to
+  /// accept or reject requests.
+  bool hit(uint8_t maxCount, uint32_t windowMs) {
+    note();
+    uint8_t limit = (maxCount > N) ? N : maxCount;
+    return count(windowMs) >= limit;
+  }
+
+  /// Forgets every recorded event (recording starts from scratch).
   void clear() {
-    for (uint8_t i = 0; i < N; ++i) ts_[i] = 0;
     next_ = 0;
+    used_ = 0;
   }
 
  private:
   // C++98 compile-time guard: ChronoRate<0> would be a zero-length array.
   typedef char require_n_at_least_one[(N >= 1) ? 1 : -1];
 
-  uint32_t ts_[N];  // ring of timestamps; 0 = an empty slot
+  uint32_t ts_[N];  // timestamp ring; only the first used_ slots are valid
   uint8_t next_;    // index of the next slot to write
+  uint8_t used_;    // occupied slots (0 .. N), grows as events are recorded
 };
 
 #endif  // CHRONO_TIMER_H

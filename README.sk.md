@@ -50,7 +50,7 @@ void loop() {
 | pevný počet udalostí | `ChronoTimer::repeat(ms, n)` | odpáli `n` krát, potom sa zastaví |
 | periodickú úlohu spustiť hneď teraz | `ChronoTimer::trigger()` | najbližšie `due()` je `true`, perióda sa nemení |
 | najviac jeden stisk za N ms (tlačidlá, IR) | `ChronoDebounce` | je to rate-limiter — kombinuj s detekciou hrany; na zákmit kontaktov použi Bounce2 |
-| najviac N udalostí za časové okno (login, API limity) | `ChronoRate<N>` | klzavé počítadlo — dodrž `N > maxCount` |
+| najviac N udalostí za časové okno (login, API limity) | `ChronoRate<N>` | klzavé počítadlo — pravidlo `N >= maxCount` |
 | ako dlho niečo trvalo | `ChronoStopwatch` | start / stop / restart, sčíta aj cez zastavenia |
 
 ## Inštalácia
@@ -196,13 +196,14 @@ sw.stop();                     // zmrazí; start() pokračuje, reset() vynuluje
 ```cpp
 ChronoRate<8> attempts;                     // ring 8 časových slotov
 
-if (attempts.count(30000) >= 5) {           // nekonzumujúci test
-  // 5 pokusov v 30 s okne už je
+if (attempts.tryAcquire(5, 30000)) {        // prijatý: menej než 5 udalostí za 30 s
+  serve();
 } else {
-  attempts.note();                          // zaznamenaj prijatý pokus
+  reject();                                 // odmietnuté pokusy sa NEZAZNAMENAJÚ
 }
 
-if (attempts.hit(5, 30000)) { ... }         // na jeden riadok: note() + true na limite
+attempts.hit(5, 30000);                     // alternatíva: najprv zaznamenaj, potom
+                                            // ohlás, či limit platí
 ```
 
 `ChronoDebounce` sa pýta *môžem reagovať znova?* (minimálny čas medzi dvoma udalosťami);
@@ -254,14 +255,16 @@ okne) — klasický vzor too-many-requests / obmedzenie pokusov o prihlásenie.
 
 ### `ChronoRate<N>`
 
-Šablóna nad počtom časových slotov (footprint `4*N + 4` bajtov; dodrž `N > maxCount`).
+Šablóna nad počtom časových slotov (footprint `4*N + 4` bajtov; pravidlo je
+`N >= maxCount` - väčší `maxCount` sa oreže na `N`).
 
 | Člen | Popis |
 |---|---|
 | `ChronoRate<N>()` | Prázdny limiter: každý slot vynulovaný, pripravený na použitie (bezpečné na globálnej úrovni). |
 | `note()` | Zaznamená udalosť aktuálnym časom a posunie ring. |
 | `count(windowMs)` | Udalosti za posledných `windowMs` ms, saturované na `N`. Nekonzumujúce. |
-| `hit(maxCount, windowMs)` | `note()` + `true`, keď okno drží aspoň `maxCount` udalostí. |
+| `tryAcquire(maxCount, windowMs)` | **Brána.** Zapíše udalosť a vráti `true` len keď je v okne menej než `maxCount` udalostí; na limite vráti `false` *bez* záznamu (odmietnuté pokusy okno nepredĺžia). `maxCount` sa oreže na `N`. |
+| `hit(maxCount, windowMs)` | Zaznamenaj a ohlás: zapíše udalosť a vráti `true`, keď okno drží aspoň `maxCount` udalostí (orezané na `N`). Nie je brána - použi `tryAcquire()`. |
 | `clear()` | Zabudne všetky zaznamenané udalosti. |
 
 ## Poznámky a limity
@@ -296,13 +299,16 @@ okne) — klasický vzor too-many-requests / obmedzenie pokusov o prihlásenie.
   to režim, nie stav (prežije `begin()`/`start()`/`stop()`), ignoruje sa pri perióde 0 ms a
   triggerované odpálenie mriežku pre-ukotví na ten okamih.
 * **Perióda 0 ms** znamená, že `due()` vráti `true` pri každom volaní.
-* **`ChronoRate<N>` vyžaduje `N > maxCount`** — `count()` nikdy nepresiahne počet slotov
-  v ringu, takže limit `maxCount >= N` by sa nikdy nedal dosiahnuť (chyba, kvôli ktorej táto
-  trieda vznikla). Okno je argument každého volania (ring si pamätá len časové pečiatky) a
-  udalosť zaznamenaná o `millis() == 0` sa uloží ako `1` (0 znamená prázdny slot), takže sa
-  počíta až od nasledujúcej milisekundy. Rovnako ako každá história založená na `millis()`,
-  slot, ktorý sa neprepísal celý wrap 2^32 ms, sa opäť tvári ako čerstvý - ak na tom záleží,
-  zavolaj `clear()` po veľmi dlhom nečinnom období.
+* **Pravidlo pre `ChronoRate<N>`: `N >= maxCount`** — `count()` nikdy nepresiahne počet
+  slotov v ringu, takže `N == maxCount` funguje, zatiaľ čo `maxCount > N` by sa nikdy nedal
+  dosiahnuť; `tryAcquire()` aj `hit()` orežú `maxCount` na `N`, takže efektívny limit je
+  `min(maxCount, N)`. Požiadavky bráň cez `tryAcquire()`: najprv kontroluje a zaznamenáva
+  len prijaté udalosti (odmietnuté pokusy okno neudržia plné), kým `hit()` zapíše každú
+  udalosť a až potom ohlási stav. Okno je argument každého volania (ring si pamätá len časové
+  pečiatky); udalosti zaznamenané o `millis() == 0` sa počítajú ako každá iná. Rovnako ako
+  každá história založená na `millis()`, slot, ktorý sa neprepísal celý wrap 2^32 ms, sa
+  opäť tvári ako čerstvý - ak na tom záleží, zavolaj `clear()` po veľmi dlhom nečinnom
+  období.
 * **ISR** — triedy len čítajú `millis()`; nečakaj, že `millis()` pôjde v ISR dopredu (prerušenie
   časovača nemôže bežať, kým je tvoj ISR aktívny).
 * **Multicore** (ESP32 / RP2040 / RP2350) — nie je thread-safe; používaj jednu inštanciu z jedného
@@ -346,7 +352,7 @@ porovnával `lastPress` na rate-limit tlačidla alebo IR ovládača, použi `Chr
 
 ## Testy
 
-Unit testy bežia na hostiteľskom počítači s falošnými hodinami (PlatformIO + Unity, 87 prípadov,
+Unit testy bežia na hostiteľskom počítači s falošnými hodinami (PlatformIO + Unity, 89 prípadov,
 build s `-Wall -Wextra -Werror`):
 
 ```sh

@@ -6,6 +6,27 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `ChronoRate::tryAcquire(maxCount, windowMs)` - the gate form: it records the event and
+  returns `true` only when fewer than `maxCount` events are inside the window; at the limit
+  it returns `false` **without** recording, so rejected attempts cannot keep the window
+  full (before, a client retrying forever stayed locked out). `maxCount` is clamped to `N`.
+
+### Fixed
+
+- The documented constraint for `ChronoRate<N>` is now `N >= maxCount` (it was `N > maxCount`):
+  `N == maxCount` works correctly; only `maxCount > N` could never be reached, and
+  `tryAcquire()` / `hit()` now clamp `maxCount` to `N` so such a limit still takes effect
+  at `N` instead of never.
+- `ChronoRate` no longer stores a sentinel for `millis() == 0`: a `used_` byte tracks the
+  occupied slots (still `4*N + 4` bytes), so events recorded during the first millisecond
+  after boot - or exactly at a wraparound - count like any other and cannot bypass the limit.
+- `hit()` is documented as record-and-report instead of "the one-line form of
+  check-then-record"; the README example and `RateLimit` now gate with `tryAcquire()`.
+- `library.properties` / `library.json` descriptions and keywords now mention the
+  sliding-window rate limiter (it was not discoverable in the registries).
+
 ## [1.2.0] - 2026-12-31
 
 ### Added

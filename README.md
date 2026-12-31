@@ -50,7 +50,7 @@ void loop() {
 | a fixed number of events | `ChronoTimer::repeat(ms, n)` | fires `n` times, then stops |
 | a periodic task to run right now | `ChronoTimer::trigger()` | next `due()` is `true`, period unchanged |
 | at most one press per N ms (buttons, IR) | `ChronoDebounce` | a rate limiter — pair it with edge detection; for contact bounce use Bounce2 |
-| at most N events per time window (login, API limits) | `ChronoRate<N>` | sliding-window counter — keep `N > maxCount` |
+| at most N events per time window (login, API limits) | `ChronoRate<N>` | sliding-window counter — rule `N >= maxCount` |
 | how long something took | `ChronoStopwatch` | start / stop / restart, accumulates across stops |
 
 ## Installation
@@ -197,13 +197,14 @@ sw.stop();                     // freezes; start() resumes, reset() clears
 ```cpp
 ChronoRate<8> attempts;                     // ring of 8 timestamps
 
-if (attempts.count(30000) >= 5) {           // non-consuming check
-  // 5 attempts already inside the 30 s window
+if (attempts.tryAcquire(5, 30000)) {        // accepted: fewer than 5 events in 30 s
+  serve();
 } else {
-  attempts.note();                          // record the accepted attempt
+  reject();                                 // rejected attempts are NOT recorded
 }
 
-if (attempts.hit(5, 30000)) { ... }         // one-liner: note() + true at the limit
+attempts.hit(5, 30000);                     // alternative: record first, then report
+                                            // whether the limit was reached
 ```
 
 `ChronoDebounce` asks *may I react again yet?* (a minimum time between two events);
@@ -255,14 +256,16 @@ sliding window) - the classic too-many-requests / login-attempt pattern.
 
 ### `ChronoRate<N>`
 
-Template over the number of timestamp slots (footprint `4*N + 4` bytes; keep `N > maxCount`).
+Template over the number of timestamp slots (footprint `4*N + 4` bytes; the rule is
+`N >= maxCount` - a larger `maxCount` is clamped to `N`).
 
 | Member | Description |
 |---|---|
 | `ChronoRate<N>()` | Empty limiter: every slot cleared, ready to use (safe at global scope). |
 | `note()` | Records an event stamped with the current time and advances the ring. |
 | `count(windowMs)` | Events recorded within the last `windowMs` ms, saturated at `N`. Non-consuming. |
-| `hit(maxCount, windowMs)` | `note()` plus `true` when the window now holds at least `maxCount` events. |
+| `tryAcquire(maxCount, windowMs)` | **The gate.** Records the event and returns `true` only when fewer than `maxCount` events are in the window; at the limit it returns `false` *without* recording (rejected attempts do not extend the window). `maxCount` is clamped to `N`. |
+| `hit(maxCount, windowMs)` | Record-and-report: records the event, then returns `true` when the window now holds at least `maxCount` events (clamped to `N`). Not a gate - use `tryAcquire()`. |
 | `clear()` | Forgets every recorded event. |
 
 ## Notes and limits
@@ -297,13 +300,15 @@ Template over the number of timestamp slots (footprint `4*N + 4` bytes; keep `N 
   state (survives `begin()`/`start()`/`stop()`), ignored while the period is 0 ms, and a
   triggered firing re-anchors the grid to that moment.
 * **A period of 0 ms** makes `due()` return `true` on every call.
-* **`ChronoRate<N>` needs `N > maxCount`** - `count()` can never exceed the number of ring
-  slots, so a `maxCount >= N` limit could never be reached (the bug this class was written to
-  eliminate). The window is an argument of every call (the ring remembers only timestamps), and
-  an event recorded at `millis() == 0` is stored as `1` (0 marks an empty slot), so it is first
-  counted from the next millisecond on. Like every `millis()`-based history, a slot that was
-  not rewritten for a full wrap of 2^32 ms counts as fresh again - call `clear()` after a very
-  long idle period if that matters for you.
+* **`ChronoRate<N>` rule: `N >= maxCount`** - `count()` can never exceed the number of ring
+  slots, so `N == maxCount` works fine while a `maxCount > N` could never be reached;
+  `tryAcquire()` and `hit()` clamp `maxCount` to `N`, so the effective limit is
+  `min(maxCount, N)`. Gate requests with `tryAcquire()`: it checks first and records only
+  accepted events (rejected attempts cannot keep the window full), while `hit()` records every
+  event and reports afterwards. The window is an argument of every call (the ring remembers
+  only timestamps); events recorded at `millis() == 0` count like any other. Like every
+  `millis()`-based history, a slot that was not rewritten for a full wrap of 2^32 ms counts as
+  fresh again - call `clear()` after a very long idle period if that matters for you.
 * **ISRs** — the classes only read `millis()`; do not expect `millis()` to advance inside an ISR
   (the timer interrupt cannot run while your ISR is active).
 * **Multicore** (ESP32 / RP2040 / RP2350) — not thread-safe; use one instance from one context
@@ -347,7 +352,7 @@ used a `lastPress` comparison to rate-limit a button or an IR remote, use `Chron
 
 ## Tests
 
-The unit tests run on the host with a fake clock (PlatformIO + Unity, 87 cases, built with
+The unit tests run on the host with a fake clock (PlatformIO + Unity, 89 cases, built with
 `-Wall -Wextra -Werror`):
 
 ```sh

@@ -53,12 +53,12 @@ void test_expired_events_drop_out(void) {
   TEST_ASSERT_EQUAL_UINT8(0, r.count(1000));
 }
 
-void test_millis_zero_edge(void) {
+void test_millis_zero_event_counts(void) {
   ChronoRate<5> r;              // g_now == 0
-  r.note();                     // stored as 1, not 0 (0 would mean empty)
-  TEST_ASSERT_EQUAL_UINT8(0, r.count(1000));   // not counted during ms 0 itself
+  r.note();                     // stamped 0 - used_ marks the slot, no sentinel
+  TEST_ASSERT_EQUAL_UINT8(1, r.count(1000));   // counted even during ms 0
   g_now = 1;
-  TEST_ASSERT_EQUAL_UINT8(1, r.count(1000));   // counted from the next millisecond
+  TEST_ASSERT_EQUAL_UINT8(1, r.count(1000));
 }
 
 void test_wraparound(void) {
@@ -106,12 +106,16 @@ void test_hit_records_the_event(void) {
   TEST_ASSERT_EQUAL_UINT8(1, r.count(30000));    // ...but it was recorded
 }
 
-void test_max_count_above_n_never_hits(void) {
-  ChronoRate<3> r;               // constraint N > maxCount violated on purpose:
-  for (uint8_t i = 0; i < 10; ++i) {
-    TEST_ASSERT_FALSE(r.hit(5, 30000));          // count() saturates at 3 < 5
-    g_now += 100;
-  }
+void test_max_count_is_clamped_to_n(void) {
+  ChronoRate<3> r;               // maxCount 5 > N: the effective limit is N = 3
+  TEST_ASSERT_FALSE(r.hit(5, 30000));            // 1 event so far
+  g_now = 100;
+  TEST_ASSERT_FALSE(r.hit(5, 30000));            // 2
+  g_now = 200;
+  TEST_ASSERT_TRUE(r.hit(5, 30000));             // 3 = clamped limit reached
+  g_now = 300;
+  TEST_ASSERT_FALSE(r.tryAcquire(5, 30000));     // gate closed at the clamped limit
+  TEST_ASSERT_EQUAL_UINT8(3, r.count(30000));    // ...and the rejected event not recorded
 }
 
 void test_clear_forgets_everything(void) {
@@ -168,6 +172,37 @@ void test_zero_window_and_zero_max_count(void) {
   TEST_ASSERT_EQUAL_UINT8(1, r.count(1000));   // the first event counts here
   TEST_ASSERT_TRUE(r.hit(0, 1000));            // limit 0: count() >= 0 always true
   TEST_ASSERT_EQUAL_UINT8(2, r.count(1000));   // ...and hit() did record its event
+  TEST_ASSERT_FALSE(r.tryAcquire(0, 1000));    // a limit of 0 accepts nothing...
+  TEST_ASSERT_EQUAL_UINT8(2, r.count(1000));   // ...without recording the attempt
+}
+
+// tryAcquire() is the gate: exactly maxCount events are accepted (N == maxCount
+// is the documented rule) and the rejected 6th attempt is not recorded.
+void test_try_acquire_allows_exactly_the_limit(void) {
+  ChronoRate<5> r;
+  for (uint8_t i = 0; i < 5; ++i) {
+    g_now = 1000u * (i + 1);
+    TEST_ASSERT_TRUE(r.tryAcquire(5, 30000));
+  }
+  TEST_ASSERT_FALSE(r.tryAcquire(5, 30000));   // 6th is rejected...
+  TEST_ASSERT_EQUAL_UINT8(5, r.count(30000));  // ...and was NOT recorded
+}
+
+// Regression (Sonet review): rejected attempts must not extend the window -
+// a client retrying every 100 ms cannot keep the limiter closed forever.
+void test_try_acquire_rejects_do_not_extend_the_window(void) {
+  ChronoRate<5> r;
+  for (uint8_t i = 0; i < 5; ++i) {
+    g_now = 1000u * (i + 1);
+    TEST_ASSERT_TRUE(r.tryAcquire(5, 30000));
+  }
+  g_now = 20000;
+  for (uint8_t i = 0; i < 20; ++i) {
+    TEST_ASSERT_FALSE(r.tryAcquire(5, 30000));  // hammering client
+  }
+  TEST_ASSERT_EQUAL_UINT8(5, r.count(30000));   // still exactly 5 inside
+  g_now = 35000;                 // all five original events are older than 30 s
+  TEST_ASSERT_TRUE(r.tryAcquire(5, 30000));     // window slid - rejects did not block it
 }
 
 int main(int argc, char **argv) {
@@ -178,15 +213,17 @@ int main(int argc, char **argv) {
   RUN_TEST(test_note_is_counted);
   RUN_TEST(test_window_boundary);
   RUN_TEST(test_expired_events_drop_out);
-  RUN_TEST(test_millis_zero_edge);
+  RUN_TEST(test_millis_zero_event_counts);
   RUN_TEST(test_wraparound);
   RUN_TEST(test_ring_rotation_keeps_the_newest);
   RUN_TEST(test_count_saturates_at_n);
   RUN_TEST(test_hit_reports_false_below_the_limit);
   RUN_TEST(test_hit_records_the_event);
-  RUN_TEST(test_max_count_above_n_never_hits);
+  RUN_TEST(test_max_count_is_clamped_to_n);
   RUN_TEST(test_clear_forgets_everything);
   RUN_TEST(test_window_is_an_argument);
+  RUN_TEST(test_try_acquire_allows_exactly_the_limit);
+  RUN_TEST(test_try_acquire_rejects_do_not_extend_the_window);
   RUN_TEST(test_constructor_on_dirty_memory);
   RUN_TEST(test_single_slot_ring_overwrites);
   RUN_TEST(test_zero_window_and_zero_max_count);

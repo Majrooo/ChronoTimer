@@ -1,7 +1,7 @@
 {
   "name": "ChronoTimer",
   "version": "1.2.0",
-  "description": "Tiny rollover-safe millis() timers: periodic, one-shot, N-shot, debounce and stopwatch. Header-only, no dependencies, non-blocking.",
+  "description": "Tiny rollover-safe millis() timers: periodic, one-shot, N-shot, debounce, sliding-window rate limit and stopwatch. Header-only, no dependencies, non-blocking.",
   "keywords": [
     "timer",
     "millis",
@@ -11,6 +11,7 @@
     "n-shot",
     "trigger",
     "debounce",
+    "rate-limit",
     "stopwatch",
     "arduino",
     "avr",
