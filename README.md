@@ -1,5 +1,7 @@
 # ChronoTimer
 
+*single-header - zero dependencies - no allocations - C++98 - host-tested with a fake clock - honest limits*
+
 **English** | [Slovenčina](README.sk.md)
 
 [![CI](https://github.com/Majrooo/ChronoTimer/actions/workflows/ci.yml/badge.svg)](https://github.com/Majrooo/ChronoTimer/actions/workflows/ci.yml)

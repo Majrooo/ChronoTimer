@@ -6,6 +6,11 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- `library.properties`: author and maintainer `Majroo` -> `Majrooo` (consistent with `LICENSE`);
+  the quality-seal line was added under the README titles (docs only).
+
 ## [1.2.1] - 2026-12-31
 
 ### Added
